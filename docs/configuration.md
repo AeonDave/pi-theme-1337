@@ -29,6 +29,10 @@ Missing or invalid files fall back to defaults. Unknown keys and values with the
 | `PI_1337_SUMMARY` | `summary` | on | Appends one summary row when a run that used tools, was interrupted or failed settles; `off` writes none and hides existing ones. The row is a custom session entry: it never reaches the model and stays in the session file. Read when the extension loads. |
 | `PI_1337_TITLE` | `title` | on | Shows the run state in the terminal title (`● Running npm test… — repo`) and restores Pi's own title at rest; `off` never touches the title. Read when the extension loads. |
 | `PI_1337_QUOTA` | `quota` | on | Shows the subscription quota the current provider reports in the status row: `5h 43% · wk 12%`, `wk 85%`, or `limit`. `off` registers no response or stream handler and leaves the row as it is. Read when the extension loads. |
+| `PI_1337_STATUS_STYLE` | `statusStyle` | segmented | Palette-colored text and thin chevrons. Choose `classic` for the dotted row. |
+| `PI_1337_HEADER` | `header` | on | Compact startup header with palette, workspace and command hints. `off` leaves the header alone. |
+| `PI_1337_GIT_STATUS` | `gitStatus` | on | Cached Git change counters beside the branch. `off` starts no Git process. |
+| `PI_1337_DRAFT_TOKENS` | `draftTokens` | off | Approximate size of long text drafts, using Pi's estimator and expanded pasted text; shown only when idle. |
 | `PI_1337_THINKING_LABEL` | `thinkingLabel` | `∴ thinking` | Set the collapsed thinking label. |
 | `PI_1337_BG` | `background` | theme | Set `on`/`auto` to use the palette background, `off` to leave the terminal unchanged, or a hex color such as `#101820`. |
 | `PI_1337_STATE_DIR` | — | `<agent-dir>/1337-theme` | Set the directory containing `config.json`. |
@@ -38,6 +42,18 @@ Missing or invalid files fall back to defaults. Unknown keys and values with the
 All thirteen palettes are available in `/settings`, and Pi persists that selection. With `PI_1337_THEME` unset, pi-1337 respects Pi's current bundled palette; a `theme` value in `config.json` seeds startup only when no bundled palette is already selected. An explicit `PI_1337_THEME` palette alias or full name pins that palette. `on` uses the current bundled choice or the default green palette; `off` leaves the current Pi theme in place while the editor redesign remains active.
 
 Aliases include `green`, `amber`, `ice`, `cyber`/`blue`, `cyberpunk-2077`, `cyberpunk-2077-edgerunner`, `neon`, `cosmos`, `poison`, `magma`, `fallout`, `skynet`, and `skynet-dark`. Full names such as `1337-cyberpunk-2077` also work.
+
+## Status presentation
+
+The segmented style draws the path in the palette's accent color and the branch in its success color. Thin Unicode chevrons separate the labels on the terminal background. Both styles retain the same two groups and width priorities. The model stays in the top border, and the context percentage remains the last session metric to yield.
+
+Git badges count staged (`+2`), modified (`~1`), untracked (`?1`) and conflicted (`!1`) entries. Clean repositories show no badge; unavailable, failed or incomplete probes show no claim about cleanliness. Untracked directories count as one entry, as in `git status --untracked-files=normal`. The read-only probe runs through Pi's public executor with optional Git locks disabled, a 1.5-second timeout and a 1 MiB output cap. Results are cached for one second during tool activity; activation, branch changes and run settlement force refreshes. Edits made externally while Pi is idle appear at the next such event; there is no polling timer. Counters yield before branch and session details on narrow screens.
+
+With `draftTokens: true`, a draft of at least 256 estimated tokens shows a whole approximate label such as `~1.2k tok` in the idle left slot when it fits. This is Pi's conservative character-based estimate, not the model's tokenizer. Paste placeholders are expanded before estimating. It never changes the session context figure and disappears while Pi is working or waiting for a prompt response.
+
+The header follows live palette changes and uses the editor's width cap and margins. Toggling the redesign off restores Pi's header if ours still owns the slot; a header installed later by another extension is left alone. Pi exposes no getter for a previously installed custom header, so an earlier extension's header cannot be restored automatically. Disable our header when another extension should own it.
+
+These settings are read when the extension loads; use `/reload` after changing them.
 
 ## Activity label and tool grouping
 

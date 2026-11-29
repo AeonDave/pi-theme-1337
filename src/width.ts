@@ -222,7 +222,7 @@ export function isImageProtocolLine(line: string): boolean {
 }
 
 /** Clip text rows to `width` without an ellipsis; image-protocol rows pass through untouched. */
-export function clipTextRows(lines: string[], width: number): string[] {
+export function clipTextRows(lines: readonly string[], width: number): string[] {
 	return lines.map(line => isImageProtocolLine(line) ? line : truncateToWidth(line, width, ""));
 }
 

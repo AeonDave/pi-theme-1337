@@ -28,7 +28,7 @@ test("default spinner and valid themed profiles retain fixed host-measured geome
 			if (theme === "1337-skynet" || theme === "1337-skynet-dark") {
 				assert.equal(profile.height, 2);
 				assert.deepEqual(profile.frameRows(0), [" ▲ ", "△ △"]);
-				assert.deepEqual(profile.color, { kind: "rgb", r: 213, g: 31, b: 42 });
+				assert.deepEqual(profile.color, { kind: "rgb", r: 255, g: 95, b: 107 });
 				assert.doesNotMatch(JSON.stringify(profile.frames), /▲△△|△▲△|△△▲/);
 			} else {
 				assert.equal(profile.height, 1, `${theme}: legacy profile stays single-row`);

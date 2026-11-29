@@ -49,6 +49,7 @@ test("shutdown restores terminal tint and all chrome after a real apply", async 
 	const ui = {
 		theme,
 		setTheme: () => ({ success: true }),
+		setHeader() {},
 		setFooter: (factory: unknown) => {
 			calls.push(factory ? "footer:on" : "footer:off");
 			if (typeof factory === "function") {
@@ -151,6 +152,7 @@ test("reload keeps a Pi-selected palette ahead of the config-file fallback", asy
 			theme.sourcePath = themePath(name);
 			return { success: true };
 		},
+		setHeader() {},
 		setFooter: (factory: unknown) => {
 			if (typeof factory === "function") {
 				(factory as (t: TUI, themeValue: typeof theme, data: typeof footerData) => unknown)(tui, theme, footerData);
@@ -257,6 +259,7 @@ async function runLightSession(themeEnv: string | undefined, body: (h: {
 			theme.sourcePath = name === "light" ? undefined : join(import.meta.dirname, "..", "themes", `${name}.json`);
 			return { success: true };
 		},
+		setHeader() {},
 		setFooter: (factory: unknown) => {
 			calls.push(factory ? "footer:on" : "footer:off");
 			if (typeof factory === "function") (factory as (t: TUI, themeValue: typeof theme, data: typeof footerData) => unknown)(tui, theme, footerData);
@@ -391,6 +394,7 @@ async function runEditorSlot(body: (h: {
 	const ui = {
 		theme,
 		setTheme: () => ({ success: true }),
+		setHeader() {},
 		setFooter: (factory: unknown) => {
 			calls.push(factory ? "footer:on" : "footer:off");
 			if (typeof factory === "function") (factory as (t: TUI, themeValue: typeof theme, data: typeof footerData) => unknown)(tui, theme, footerData);

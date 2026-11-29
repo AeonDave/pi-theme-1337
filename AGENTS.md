@@ -27,6 +27,13 @@ pi-1337/
 ├── src/
 │   ├── index.ts        # wiring: events, /theme-1337 command, copy shortcut, apply/clear, theme switch, spinner timer
 │   ├── editor.ts       # FramedEditor (CustomEditor subclass) + setEditorComponent factory
+│   ├── status-style.ts # pure: status segments and whole Git badges
+│   ├── draft.ts        # pure: approximate long-draft label formatting
+│   ├── header.ts       # pure: compact palette-aware startup header
+│   ├── header-controller.ts # public setHeader installation/disposal ownership
+│   ├── git-status.ts  # pure: NUL-delimited porcelain parser, counts only
+│   ├── git-status-cache.ts # injected async reader, TTL/coalescing/generation guards, no timer
+│   ├── git-status-reader.ts # bounded cancellable Git execution through pi.exec
 │   ├── frame.ts        # pure: frameEditor / layoutRow / isRuleLine (drops Pi's rules, builds the rounded box, hangs the model label in its top edge)
 │   ├── format.ts       # pure: sanitizers / shortCwd / cleanModel / costTotal / formatCost / formatRunDelta / formatContextWindow / parseBackgroundStatus
 │   ├── tool-lexicon.ts # pure: the one vocabulary for built-in tools (row title, status verb, tally clause)
@@ -105,6 +112,37 @@ box **and** the fixed prompt gutter shift it correctly — no cursor math needed
 
 ## Key invariants (do not break)
 
+- **Status presentation stays inside the existing frame.** `statusStyle` is
+  `segmented` by default, with foreground-only palette colors and thin
+  common-font chevrons on the terminal background.
+  `classic` keeps dotted separators. Both use the same semantic ladders,
+  border identity and activity overlay. Git badges are whole ornaments adjacent
+  to the branch and yield before left-hand details. No Nerd Font detection,
+  fixed RGB colors, extra footer rows or private editor internals.
+- **Draft size is optional and approximate.** `draftTokens` defaults off. The
+  editor uses Pi 1.7's public `estimateTokens` over `getExpandedText()` and caches
+  the label until a public mutation/invalidation. It never replaces `onChange`
+  (Pi owns that callback), never enters context totals, and never scans the draft
+  on spinner-only redraws. At least 256 estimated tokens are needed; the whole
+  label borrows the idle left slot only when it fits.
+- **Header ownership follows public disposal.** `header-controller.ts` installs
+  the pure two-line header through `setHeader`; its component's `dispose()` marks
+  the slot lost. Clear only resets a still-owned header, so a later extension's
+  header survives. Pi has no header getter: an earlier custom header cannot be
+  restored, and `header:false` leaves that slot alone. Render reads live theme
+  roles and uses the editor's width cap, including uncapped `Infinity`.
+- **Git is event-driven, bounded and optional.** `git-status-reader.ts` uses
+  `pi.exec` with `--no-optional-locks status --porcelain=v1 -z
+  --untracked-files=normal`, 1500 ms and 1 MiB caps, and aborts on clear or
+  displacement. Failures and truncated output are unknown. The parser discards
+  filenames, consumes rename source records and counts conflicts separately.
+  Tool completions use a one-second cache; activation, branch changes and run
+  settlement force refreshes. Cache reset invalidates scheduled and in-flight
+  reads; no late completion may repaint a cleared session. No render I/O or
+  polling timer; external idle edits wait for the next event.
+- **Pi 1.7 render arrays are read-only.** Adapters keep host arrays read-only
+  through their memoization and pass-through paths, allocating only when they
+  actually transform rows. Do not cast away the host contract.
 - **Pure modules.** `frame.ts` / `format.ts` / `width.ts` / `background.ts` / `avatar.ts` /
   `tool-lexicon.ts` / `tool-view.ts` / `tool-adapter.ts` / `tool-groups.ts` / `tool-activity.ts` /
   `run-summary.ts` / `terminal-title.ts` / `quota.ts`
@@ -142,7 +180,11 @@ box **and** the fixed prompt gutter shift it correctly — no cursor math needed
 - **Render-only presentation with transparent cache invalidation.** `FramedEditor`
   extends `CustomEditor` and caches the base editor's raw layout across
   spinner-only redraws; its `invalidate`/input/text/padding overrides only drop
-  that cache and forward to the base class. On the current host it forwards `handleMouse`,
+  that cache and forward to the base class. The public autocomplete provider's
+  `applyCompletion` also invalidates the layout and draft estimate, since Pi can
+  resolve a unique Tab match after a paint. A bare narrow render drops the framed
+  layout so Pi restores its mouse coordinates when the terminal widens.
+  On the current host it forwards `handleMouse`,
   invalidating cursor/handled changes but not unhandled press/drag/release events
   owned by terminal text selection. Editing, autocomplete, history, and keybindings
   stay the base class's. Never swallow input. (The clean-copy feature stays out
@@ -582,7 +624,7 @@ box **and** the fixed prompt gutter shift it correctly — no cursor math needed
   and the fold registry start no timers: tool and message events feed them, and
   the label's grace period is checked during the spinner's own repaint.
   Both Skynet profiles
-  use the crimson `#d51f2a` pyramid with its fixed three-cell right gutter and four-cell status
+  use the crimson `#ff5f6b` pyramid with its fixed three-cell right gutter and four-cell status
   reservation; with autocomplete and only one content row, only its top triangle
   is shown so suggestion indices never shift. Other bundled profiles stay one-row.
 - **Always reversible.** Everything `apply()` changes, `clear()` restores:
@@ -670,11 +712,15 @@ box **and** the fixed prompt gutter shift it correctly — no cursor math needed
   While the redesign is on, an editor installed AFTER ours (or a slot emptied
   by someone else) leaves our frame unmounted with the footer emptied and
   Pi's working row hidden — no cwd, model, context, cost or spinner anywhere.
-  No event announces it, so the empty footer's render does one identity
-  compare per UI pass (`getEditorComponent() !== ourEditorFactory`) and, from
-  a microtask, never from render, the chrome is handed back:
-  `setFooter(undefined)`, `setWorkingVisible(true)`, our spinner timer
-  stopped, `displaced = true`. Tool rows, the theme, the title and the
+  The empty footer's render compares `getEditorComponent()` with our factory
+  each pass. Pi also calls the footer's public `dispose()` when another
+  extension replaces it. Either path can schedule a microtask to check the
+  editor after the other extension finishes installing its components.
+  If only the footer changes, the mounted editor observes live theme changes.
+  If the editor changes later, the next activity transition checks ownership again.
+  On displacement, `setFooter(undefined)` restores Pi's footer only while
+  ours is mounted. A later footer keeps its slot. Pi's working row becomes
+  visible and our spinner and Git probes stop. Tool rows, the theme, the title and the
   summary stay (they hang on `chromeActive`, which stays true); with the
   footer gone its per-pass checks stop too, so a live theme switch, the
   activity label in the title and an idle `persona-cost` change are picked up

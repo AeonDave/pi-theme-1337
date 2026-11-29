@@ -35,6 +35,7 @@ function harness() {
 	const footerData = { getExtensionStatuses: () => new Map(), getGitBranch: () => null, onBranchChange: () => () => {} };
 	const ui = {
 		theme,
+		setHeader() {},
 		setFooter(factory: unknown) { if (typeof factory === "function") factory(tui, theme, footerData); },
 		setEditorComponent() {}, setWorkingVisible() {}, setHiddenThinkingLabel() {}, setWidget() {}, notify() {},
 	};
@@ -370,7 +371,7 @@ test("a folded run names its files when the row has room, and counts them when i
 		assert.match(rows[2]!.text(80), /^● Read width\.ts, frame\.ts, editor\.ts \(.*expand\)$/);
 		assert.match(rows[2]!.text(30), /^● Read 3 files \(/, "the counted sentence, exactly as before, when the names do not fit");
 		for (let width = 8; width <= 200; width++) {
-			const lines: string[] = rows[2]!.lines(width);
+			const lines: readonly string[] = rows[2]!.lines(width);
 			assert.equal(lines.length, 2, `the host's blank separator and one row at ${width}`);
 			assert.ok(lines.every(line => visibleWidth(line) <= width), `fits ${width}`);
 			const text = stripAnsi(lines[1]!).trim();

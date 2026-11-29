@@ -25,7 +25,7 @@ async function fixture(t: TestContext, mode: "tui" | "rpc" | "json" | "print" = 
 	let toggle: (() => unknown) | undefined;
 	let editor: Component | undefined;
 	let avatar: Component | undefined;
-	let footer: Component | undefined;
+	let footer: (Component & { dispose?(): void }) | undefined;
 	let idle = true;
 	let renders = 0;
 	let themeChanges = 0;
@@ -67,7 +67,12 @@ async function fixture(t: TestContext, mode: "tui" | "rpc" | "json" | "print" = 
 			setWorkingVisible(visible: boolean) { chrome.push(`working:${String(visible)}`); }, setHiddenThinkingLabel() {},
 			notify(message: string, level?: string) { notices.push([message, level]); },
 			setTitle(title: string) { titles.push(title); },
-			setFooter(factory: ((...args: unknown[]) => Component) | undefined) { chrome.push(factory ? "footer:on" : "footer:off"); footer = factory?.(tui, theme, footerData); },
+			setHeader() {},
+			setFooter(factory: ((...args: unknown[]) => Component & { dispose?(): void }) | undefined) {
+				chrome.push(factory ? "footer:on" : "footer:off");
+				footer?.dispose?.();
+				footer = factory?.(tui, theme, footerData);
+			},
 			setEditorComponent(factory: ((...args: unknown[]) => Component) | undefined) {
 				editorFactory = factory;
 				editor = factory?.(tui, editorTheme, { matches: () => false });
@@ -134,7 +139,12 @@ async function fixture(t: TestContext, mode: "tui" | "rpc" | "json" | "print" = 
 		chrome,
 		/** What another extension does: put its own editor (or none) in the slot. */
 		installEditor(factory: (() => Component) | undefined) { (ctx.ui as unknown as { setEditorComponent(value: unknown): void }).setEditorComponent(factory); },
+		/** What another extension does: replace the footer using Pi's public setter. */
+		installFooter() {
+			(ctx.ui as unknown as { setFooter(factory: () => Component): void }).setFooter(() => ({ render: () => ["foreign footer"], invalidate() {} }));
+		},
 		hasFooter: () => footer !== undefined,
+		footerText: () => footer?.render(100).join("\n") ?? "",
 		/** A host from before `getEditorComponent` existed: nobody can say who holds the slot. */
 		dropEditorGetter() { delete (ctx.ui as unknown as { getEditorComponent?: unknown }).getEditorComponent; },
 		/** One event with a context of the caller's choosing. */
@@ -285,6 +295,19 @@ test("live profile swaps restart the single timer only while active and preserve
 	assert.equal(f.renders(), before, "toggle-off clears the timer");
 });
 
+test("the framed editor detects theme sidecar changes after another extension replaces the footer", async (t) => {
+	const f = await fixture(t);
+	f.setIdle(false);
+	await f.emit("agent_start");
+	f.installFooter();
+	await f.flushTheme(); // ownership check confirms our editor remains mounted
+
+	f.switchSpinner(180, ["●○○", "○●○", "○○●"]);
+	assert.doesNotMatch(f.text(), /●○○|○●○|○○●/, "the render only signals; it does not read the sidecar inline");
+	await f.flushTheme();
+	assert.match(f.text(), /●○○/, "the editor render queued the existing theme refresh");
+});
+
 test("manual compaction finishes or aborts without leaving a busy avatar", async (t) => {
 	const f = await fixture(t);
 	f.setIdle(false); // Pi is busy during manual compaction, despite there being no agent run.
@@ -410,7 +433,7 @@ test("PI_1337_ACTIVITY=off never names a tool", async (t) => {
 // ---- the run clock -----------------------------------------------------------
 
 /** The status row (the line above the bottom border), as plain text. */
-const statusRow = (f: { render(width?: number): string[] }, width = 100) => f.render(width).at(-2)!.replace(/\x1b\[[0-9;]*m/g, "");
+const statusRow = (f: { render(width?: number): readonly string[] }, width = 100) => f.render(width).at(-2)!.replace(/\x1b\[[0-9;]*m/g, "");
 
 test("a run with no tool named shows Working… with its own age after three seconds, and starts no timer for it", async (t) => {
 	const clock = useFakeClock(t);
@@ -684,8 +707,11 @@ test("a persona-cost change while idle updates the cost on the next render, with
 	await Promise.resolve();
 	assert.ok(f.renders() > renders, "the change requests one more repaint");
 	assert.match(f.text(), /~\$1\.74/, "the cached session sum plus the new persona-cost");
+	f.installFooter();
+	await f.flushTheme();
 	f.statuses.set("persona-cost", "$0.10");
 	f.pass();
+	await Promise.resolve();
 	assert.match(f.text(), /~\$0\.600/);
 	f.statuses.delete("persona-cost");
 	f.pass();
@@ -719,7 +745,7 @@ test("the run delta appears after agent_start and spend, survives settlement, an
 		if (persona) {
 			f.statuses.set("persona-cost", "~$0.50");
 			f.pass(200);
-			assert.match(f.text(200), /~\$11\.74 \+\$1\.74 · Elite/, "a background leg's spend joins the run");
+			assert.match(f.text(200), /~\$11\.74 \+\$1\.74 › Elite/, "a background leg's spend joins the run");
 			f.statuses.delete("persona-cost");
 			f.pass(200);
 		}
@@ -746,7 +772,7 @@ test("a tool call shows the context and cost of the response that launched it: o
 	f.spend(10);
 	f.setIdle(false);
 	await f.emit("agent_start");
-	assert.match(f.text(200), /ctx — · ~\$10\.00 /);
+	assert.match(f.text(200), /ctx — › ~\$10\.00 /);
 
 	// The response that asks for the call. Pi appends it to the session only after
 	// its message_end listeners have returned, so nothing is read here.
@@ -755,7 +781,7 @@ test("a tool call shows the context and cost of the response that launched it: o
 	assert.equal(f.entryReads(), reads, "message_end walks nothing: the message is not in the session yet");
 	f.spend(1.5);
 	f.setUsage({ tokens: 50_000, contextWindow: 200_000, percent: 25 });
-	assert.match(f.text(200), /ctx — · ~\$10\.00 /, "the row still shows the figures from before the response");
+	assert.match(f.text(200), /ctx — › ~\$10\.00 /, "the row still shows the figures from before the response");
 
 	// A nested (codemode) call is no row of its own and refreshes nothing.
 	await bash("p/1", { parentToolCallId: "p" });
@@ -764,7 +790,7 @@ test("a tool call shows the context and cost of the response that launched it: o
 	await bash("a");
 	assert.equal(f.entryReads(), reads + 1, "the first top-level call refreshes, once");
 	assert.equal(f.renders(), renders, "no repaint is requested: the spinner's own carries it");
-	assert.match(f.text(200), /50\.0k\/200k · 25% · ~\$11\.50 \+\$1\.50 /, "fresh tokens, total and run delta while the call runs");
+	assert.match(f.text(200), /50\.0k\/200k › 25% › ~\$11\.50 \+\$1\.50 /, "fresh tokens, total and run delta while the call runs");
 	await bash("b"); // a parallel sibling of the same response
 	assert.equal(f.entryReads(), reads + 1, "one walk per assistant message, however many calls it launched");
 
@@ -1211,7 +1237,7 @@ test("RPC and print modes never set the title", async (t) => {
 const BACKGROUND = "persona-background";
 const entryOptions = { expanded: false, keyText: () => "", keyHint: () => "" };
 /** The row Pi would paint for an appended entry, through the registered renderer. */
-function summaryLines(f: Fixture, data: unknown, expanded = false, width = 200): string[] {
+function summaryLines(f: Fixture, data: unknown, expanded = false, width = 200): readonly string[] {
 	const renderer = f.entryRenderers.get("pi1337-run-summary")!;
 	const row = renderer({ type: "custom", customType: "pi1337-run-summary", data } as never, { ...entryOptions, expanded }, f.theme);
 	return row?.render(width) ?? [];
@@ -1513,39 +1539,39 @@ test("quota: response headers reach the status row between the cost and the pers
 	f.statuses.set("persona", "Elite");
 	f.spend(10);
 	await f.emit("turn_end", { message: { role: "assistant" } });
-	assert.match(f.text(200), /ctx — · ~\$10\.00 · Elite /, "nothing known: the row as it always was");
+	assert.match(f.text(200), /ctx — › ~\$10\.00 › Elite /, "nothing known: the row as it always was");
 
 	const renders = f.renders();
 	await response(f, unifiedHeaders({ week: 85 }));
-	assert.match(f.text(200), /ctx — · ~\$10\.00 · wk 85% · Elite /);
+	assert.match(f.text(200), /ctx — › ~\$10\.00 › wk 85% › Elite /);
 	assert.equal(f.renders(), renders + 1, "a changed figure asks for one repaint");
 	await response(f, unifiedHeaders({ week: 85 }));
 	assert.equal(f.renders(), renders + 1, "the same figure asks for none");
 
 	// A response with another window adds it; the one it does not carry stays.
 	await response(f, unifiedHeaders({ fiveHour: 43 }));
-	assert.match(f.text(200), /~\$10\.00 · 5h 43% · wk 85% · Elite /);
+	assert.match(f.text(200), /~\$10\.00 › 5h 43% › wk 85% › Elite /);
 
 	// Another provider has no quota; switching back finds the first provider's again.
 	useModel(f, "zai", "openai-completions");
 	await f.emit("model_select");
-	assert.match(f.text(200), /ctx — · ~\$10\.00 · Elite /);
+	assert.match(f.text(200), /ctx — › ~\$10\.00 › Elite /);
 	await response(f, { "content-type": "text/event-stream" });
 	await response(f, { "content-type": "text/event-stream" });
 	useModel(f, "sub", ANTHROPIC_API);
 	await f.emit("model_select");
-	assert.match(f.text(200), /~\$10\.00 · 5h 43% · wk 85% · Elite /, "the other provider's responses were not this account's misses");
+	assert.match(f.text(200), /~\$10\.00 › 5h 43% › wk 85% › Elite /, "the other provider's responses were not this account's misses");
 
 	// A non-2xx response with valid headers updates the figure.
 	await response(f, unifiedHeaders({ fiveHour: 100, week: 86 }), 429);
-	assert.match(f.text(200), /~\$10\.00 · 5h 100% · wk 86% · Elite /);
+	assert.match(f.text(200), /~\$10\.00 › 5h 100% › wk 86% › Elite /);
 
 	// Two successful responses without quota: the account or its auth changed.
 	await response(f, { "content-type": "text/event-stream" });
-	assert.match(f.text(200), /5h 100% · wk 86%/, "one miss keeps it");
+	assert.match(f.text(200), /5h 100% › wk 86%/, "one miss keeps it");
 	await response(f, {}, 500);
 	await response(f, { "content-type": "text/event-stream" });
-	assert.match(f.text(200), /ctx — · ~\$10\.00 · Elite /);
+	assert.match(f.text(200), /ctx — › ~\$10\.00 › Elite /);
 	// session_start and session_tree re-read the current provider as well.
 	await response(f, unifiedHeaders({ week: 12 }));
 	useModel(f, "zai", "openai-completions");
@@ -1581,18 +1607,18 @@ test("quota: a usage-limit error shows limit until that provider's next clean as
 	await response(f, { "x-codex-turn-state": "abc" });
 	assert.doesNotMatch(f.text(200), /limit/);
 	await f.emit("message_end", { message: { role: "assistant", provider: "openai", stopReason: "error", errorMessage: USAGE_LIMIT_ERROR, usage: {} } });
-	assert.match(f.text(200), /ctx — · limit │/);
+	assert.match(f.text(200), /ctx — › limit │/);
 	// A retry repeats both: the mark holds through the request and after it.
 	await response(f, { "x-codex-turn-state": "abc" });
-	assert.match(f.text(200), /ctx — · limit │/);
+	assert.match(f.text(200), /ctx — › limit │/);
 	// The message names no provider: the current model's is used.
 	await f.emit("message_end", { message: { role: "assistant", stopReason: "error", errorMessage: USAGE_LIMIT_ERROR } });
-	assert.match(f.text(200), /ctx — · limit │/);
+	assert.match(f.text(200), /ctx — › limit │/);
 	// Other messages, and a generic rate-limit error on another provider, leave it alone.
 	await f.emit("message_end", { message: { role: "user" } });
 	await f.emit("message_end", { message: { role: "toolResult" } });
 	await f.emit("message_end", { message: { role: "assistant", provider: "zai", stopReason: "stop" } });
-	assert.match(f.text(200), /ctx — · limit │/);
+	assert.match(f.text(200), /ctx — › limit │/);
 	// It is this provider's: another model shows nothing.
 	useModel(f, "zai", "openai-completions");
 	await f.emit("model_select");
@@ -1601,7 +1627,7 @@ test("quota: a usage-limit error shows limit until that provider's next clean as
 	assert.doesNotMatch(f.text(200), /limit/, "a pay-per-use throttle is not a subscription limit");
 	useModel(f, "openai", "openai-responses");
 	await f.emit("model_select");
-	assert.match(f.text(200), /ctx — · limit │/);
+	assert.match(f.text(200), /ctx — › limit │/);
 	await f.emit("message_end", { message: { role: "assistant", provider: "openai", stopReason: "stop" } });
 	assert.doesNotMatch(f.text(200), /limit/, "the next message that does not end in that error clears it");
 	// Nothing about quota reaches the title.
@@ -1618,9 +1644,9 @@ test("quota: the Codex stream event is read, and every other stream chunk costs 
 	});
 	const stream = (api: string, data: unknown, provider = "openai-codex") => f.emit("provider_stream_event", { provider, api, model: "gpt", data });
 	await stream(CODEX_API, rateLimits(7));
-	assert.match(f.text(200), /ctx — · wk 7% │/, "10079 minutes is the weekly window");
+	assert.match(f.text(200), /ctx — › wk 7% │/, "10079 minutes is the weekly window");
 	await stream(CODEX_API, rateLimits(72));
-	assert.match(f.text(200), /ctx — · wk 72% │/);
+	assert.match(f.text(200), /ctx — › wk 72% │/);
 
 	// Other apis never have their data read, whatever it says; the Codex api's is read for its type only.
 	let reads = 0;
@@ -1663,7 +1689,7 @@ test("quota: handlers are synchronous, never throw, and a hostile payload change
 		}
 		await f.emit(name, fields);
 	}
-	assert.match(f.text(200), /ctx — · wk 20% │/, "the figure from before stands");
+	assert.match(f.text(200), /ctx — › wk 20% │/, "the figure from before stands");
 });
 
 test("quota: recorded while the redesign is toggled off, so toggle-on opens on current figures", async (t) => {
@@ -1675,12 +1701,12 @@ test("quota: recorded while the redesign is toggled off, so toggle-on opens on c
 	await f.emit("message_end", { message: { role: "assistant", provider: "sub", stopReason: "stop" } });
 	assert.equal(f.renders(), renders, "no repaint is requested while off");
 	await f.toggle(); // on
-	assert.match(f.text(200), /ctx — · 5h 43% · wk 12% │/);
+	assert.match(f.text(200), /ctx — › 5h 43% › wk 12% │/);
 	// The limit mark too.
 	await f.toggle();
 	await f.emit("message_end", { message: { role: "assistant", provider: "sub", stopReason: "error", errorMessage: USAGE_LIMIT_ERROR } });
 	await f.toggle();
-	assert.match(f.text(200), /ctx — · limit │/);
+	assert.match(f.text(200), /ctx — › limit │/);
 });
 
 test("quota: a window's reset is noticed on the next run or turn event, never by a timer or a render", async (t) => {
@@ -1688,13 +1714,13 @@ test("quota: a window's reset is noticed on the next run or turn event, never by
 	const f = await fixture(t);
 	useModel(f, "sub", ANTHROPIC_API);
 	await response(f, unifiedHeaders({ fiveHour: 43, week: 12, fiveHourResetIn: 60 }));
-	assert.match(f.text(200), /5h 43% · wk 12%/);
+	assert.match(f.text(200), /5h 43% › wk 12%/);
 	t.mock.timers.tick(61_000);
 	for (let pass = 0; pass < 3; pass++) f.pass(200);
-	assert.match(f.text(200), /5h 43% · wk 12%/, "rendering re-evaluates nothing: the cached view stands");
+	assert.match(f.text(200), /5h 43% › wk 12%/, "rendering re-evaluates nothing: the cached view stands");
 	const renders = f.renders();
 	await f.emit("turn_start");
-	assert.match(f.text(200), /ctx — · wk 12% │/, "the five-hour window is over");
+	assert.match(f.text(200), /ctx — › wk 12% │/, "the five-hour window is over");
 	assert.ok(f.renders() > renders, "and the row repaints once for it");
 	// Thirty minutes without news: the calm figure is aged, on the next event again.
 	t.mock.timers.tick(31 * 60_000);
@@ -1703,7 +1729,7 @@ test("quota: a window's reset is noticed on the next run or turn event, never by
 	// Each of the events that can end a wait re-evaluates.
 	for (const event of ["agent_start", "agent_end", "agent_settled", "turn_start", "turn_end", "model_select", "session_tree"]) {
 		await response(f, unifiedHeaders({ fiveHour: 50, week: 12, fiveHourResetIn: 60 }));
-		assert.match(f.text(200), /5h 50% · wk 12%/, event);
+		assert.match(f.text(200), /5h 50% › wk 12%/, event);
 		t.mock.timers.tick(61_000);
 		await f.emit(event, event === "agent_settled" ? { aborted: false } : event === "turn_end" ? { message: { role: "assistant" } } : {});
 		assert.doesNotMatch(f.text(200), /5h 50%/, `${event} drops the window whose reset has passed`);
@@ -1767,6 +1793,52 @@ test("quota is on by default and reaches neither the summary row nor the termina
 
 /** Another extension's editor: it draws its own input, with none of our status. */
 const foreignEditor = () => ({ render: () => ["foreign editor"], invalidate() {} }) as unknown as Component;
+
+test("footer cleanup leaves a later extension's footer alone on clear and displacement", async (t) => {
+	const cleared = await fixture(t);
+	cleared.installFooter();
+	cleared.chrome.length = 0;
+	await cleared.toggle();
+	assert.equal(cleared.footerText(), "foreign footer", "toggle-off does not clear a footer installed after ours");
+	assert.deepEqual(cleared.chrome, ["working:true"], "clear restores only the working row it owns");
+
+	const displaced = await fixture(t);
+	displaced.installEditor(foreignEditor);
+	displaced.pass();
+	displaced.chrome.length = 0;
+	displaced.installFooter(); // after the displacement check is queued, but before it runs
+	await displaced.flushTheme();
+	assert.equal(displaced.footerText(), "foreign footer", "displacement does not clear a footer installed after ours");
+	assert.deepEqual(displaced.chrome, ["footer:on", "working:true"], "displacement restores the working row without clearing the replaced footer");
+});
+
+test("same-turn editor and footer replacement hands the chrome back without an intervening render", async (t) => {
+	for (const order of ["editor-first", "footer-first"] as const) {
+		const f = await fixture(t);
+		f.chrome.length = 0;
+		if (order === "editor-first") {
+			f.installEditor(foreignEditor);
+			f.installFooter();
+		} else {
+			f.installFooter();
+			f.installEditor(foreignEditor);
+		}
+		await f.flushTheme();
+		assert.equal(f.text(), "foreign editor", order);
+		assert.ok(f.chrome.includes("working:true"), `${order}: restore Pi's working row`);
+		assert.ok(!f.chrome.includes("footer:off"), `${order}: preserve the later footer`);
+	}
+
+	const later = await fixture(t);
+	later.installFooter();
+	await later.flushTheme(); // the first ownership check sees our editor still installed
+	later.installEditor(foreignEditor);
+	await later.emit("agent_start"); // the next lifecycle transition checks again
+	await later.flushTheme();
+	assert.equal(later.text(), "foreign editor");
+	assert.ok(later.chrome.includes("working:true"), "a later editor replacement is detected on the next lifecycle event");
+	assert.ok(!later.chrome.includes("footer:off"), "the foreign footer remains installed");
+});
 
 test("an editor installed over ours hands the footer and working row back to Pi, from a microtask, and stops our spinner", async (t) => {
 	t.mock.timers.enable({ apis: ["setInterval"] });

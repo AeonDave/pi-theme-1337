@@ -18,6 +18,7 @@
 
 import {
 	CustomEditor,
+	estimateTokens,
 	type ExtensionContext,
 	type KeybindingsManager,
 } from "@earendil-works/pi-coding-agent";
@@ -37,7 +38,17 @@ import {
 import { editorWidthFor, frameEditor, GUTTER, ROUNDED, statusSlotWidth, type RowCandidate } from "./frame.ts";
 import type { QuotaView, QuotaViewWindow } from "./quota.ts";
 import type { Activity } from "./tool-activity.ts";
+import { formatDraftMeter } from "./draft.ts";
+import type { GitStatus } from "./git-status.ts";
+import { gitStatusBadges, type StatusBadgeTone, type StatusStyle } from "./status-style.ts";
 import { chooseBox, visibleWidth } from "./width.ts";
+
+const STATUS_FOREGROUNDS: Record<StatusBadgeTone, "success" | "warning" | "dim" | "error"> = {
+	staged: "success",
+	modified: "warning",
+	untracked: "dim",
+	conflicted: "error",
+};
 
 /**
  * Levels the border label names, each painted with the palette's own thinking
@@ -78,6 +89,12 @@ export interface FramedEditorDeps {
 	getPersona: () => string | undefined;
 	/** Current git branch from Pi's footer data (null = not a repo). */
 	getGitBranch?: () => string | null | undefined;
+	/** Cached Git counts; each nonzero count is a removable whole badge. */
+	getGitStatus?: () => GitStatus | undefined;
+	/** Status presentation. Missing preserves the original row byte for byte. */
+	statusStyle?: StatusStyle;
+	/** Show a cached approximate token count in the idle workspace slot. */
+	draftTokens?: boolean;
 	/** Cached outside render; session walks in the 90ms spinner path are forbidden. */
 	getSessionName: () => string | undefined;
 	getContextUsage: () => ContextUsageLike | undefined;
@@ -110,6 +127,8 @@ export interface FramedEditorDeps {
 	spinnerHeight?: () => number;
 	/** Active theme's fixed indicator width; absent legacy callers keep one cell. */
 	spinnerColumns?: () => number;
+	/** Cheap render-time signal for state whose usual footer observer may be gone. */
+	onFrameRender?: () => void;
 	/** Hand the live TUI back so the spinner timer can request renders. */
 	bindTui: (tui: TUI) => void;
 	/** Hand the live editor back so a shortcut can copy its logical buffer. */
@@ -135,6 +154,8 @@ class FramedEditor extends CustomEditor {
 			raw: string[];
 		}
 		| undefined;
+	private draftCacheDirty = true;
+	private draftLabelCache = "";
 
 	constructor(tui: TUI, theme: EditorTheme, keybindings: KeybindingsManager, private readonly deps: FramedEditorDeps) {
 		super(tui, theme, keybindings, { paddingX: 1 });
@@ -146,30 +167,69 @@ class FramedEditor extends CustomEditor {
 		this.rawRenderCache = undefined;
 	}
 
+	private invalidateDraftCache(): void {
+		this.draftCacheDirty = true;
+	}
+
+	private getDraftLabel(): string {
+		if (!this.deps.draftTokens) return "";
+		if (!this.draftCacheDirty) return this.draftLabelCache;
+		const expandedText = this.getExpandedText();
+		const tokens = estimateTokens({
+			role: "user",
+			content: [{ type: "text", text: expandedText }],
+			timestamp: 0,
+		});
+		this.draftLabelCache = formatDraftMeter(tokens);
+		this.draftCacheDirty = false;
+		return this.draftLabelCache;
+	}
+
 	/** State-changing editor APIs must invalidate the raw layout cache. */
 	override invalidate(): void {
 		this.invalidateRawRenderCache();
+		this.invalidateDraftCache();
 		super.invalidate();
 	}
 
 	override handleInput(data: string): void {
 		this.invalidateRawRenderCache();
+		this.invalidateDraftCache();
 		super.handleInput(data);
 	}
 
 	override setPaddingX(padding: number): void {
 		this.invalidateRawRenderCache();
+		this.invalidateDraftCache();
 		super.setPaddingX(padding);
 	}
 
 	override setText(text: string): void {
 		this.invalidateRawRenderCache();
+		this.invalidateDraftCache();
 		super.setText(text);
 	}
 
 	override insertTextAtCursor(text: string): void {
 		this.invalidateRawRenderCache();
+		this.invalidateDraftCache();
 		super.insertTextAtCursor(text);
+	}
+
+	override setAutocompleteProvider(provider: Parameters<CustomEditor["setAutocompleteProvider"]>[0]): void {
+		// A unique Tab match can arrive after the next frame. Pi applies it
+		// directly to its buffer, bypassing setText and the input handler.
+		super.setAutocompleteProvider({
+			triggerCharacters: provider.triggerCharacters,
+			getSuggestions: provider.getSuggestions.bind(provider),
+			shouldTriggerFileCompletion: provider.shouldTriggerFileCompletion?.bind(provider),
+			applyCompletion: (...args) => {
+				const completion = provider.applyCompletion(...args);
+				this.invalidateRawRenderCache();
+				this.invalidateDraftCache();
+				return completion;
+			},
+		});
 	}
 
 	/**
@@ -209,6 +269,7 @@ class FramedEditor extends CustomEditor {
 	}
 
 	render(width: number): string[] {
+		this.deps.onFrameRender?.();
 		const { ctx, maxWidth, minMargin } = this.deps;
 
 		const { fallback, boxWidth, leftMargin } = chooseBox(width, maxWidth, minMargin);
@@ -216,7 +277,12 @@ class FramedEditor extends CustomEditor {
 		// so the editor renders at the reduced width. Too tiny to frame → fall back.
 		const spinnerColumns = this.deps.spinnerColumns?.() ?? 1;
 		const editorWidth = editorWidthFor(boxWidth, spinnerColumns);
-		if (fallback || editorWidth < 4) return super.render(width);
+		if (fallback || editorWidth < 4) {
+			// The bare render changes Pi's wrap width and scroll offset for clicks.
+			// Returning to the frame must also restore those host-side coordinates.
+			this.invalidateRawRenderCache();
+			return super.render(width);
+		}
 
 		// Autocomplete suggestions can change asynchronously without changing the
 		// editor text, so let the base editor render freely while its menu is open.
@@ -249,7 +315,9 @@ class FramedEditor extends CustomEditor {
 		const dim = (s: string) => theme.fg("dim", s);
 		const text = (s: string) => theme.fg("text", s);
 		const muted = (s: string) => theme.fg("muted", s);
-		const separator = dim(" · ");
+		const segmented = this.deps.statusStyle === "segmented";
+		const workspaceText = segmented ? accent : text;
+		const separator = segmented ? muted(" › ") : dim(" · ");
 
 		// pi-persona's label may carry a VS16 emoji (🗺️, ⚖️) whose terminal width is
 		// ambiguous; normalize it so the box's right rail can't drift off the corner.
@@ -273,9 +341,12 @@ class FramedEditor extends CustomEditor {
 		const spinner = waiting ? theme.fg("warning", "?") : working ? colorSpinner(activeSpinnerRows?.[0] ?? this.deps.spinnerFrame()) : "";
 		const branch = sanitizeInlineText(this.deps.getGitBranch?.() ?? "");
 		const session = sanitizeInlineText(sessionName ?? "");
-		// Identity is readable text; branch is the navigational accent, while
-		// session metadata and separators recede without losing their labels.
-		const withBranch = text(` ${cwd}`) + (branch ? separator + accent(branch) : "");
+		const gitBadges = branch ? gitStatusBadges(this.deps.getGitStatus?.()) : [];
+		const workspace = workspaceText(` ${cwd}`);
+		const withoutBadges = branch ? workspace + separator + theme.fg(segmented ? "success" : "accent", branch) : workspace;
+		const badgeSeparator = segmented ? separator : " ";
+		const badges = gitBadges.map(({ text: label, tone }) => theme.fg(STATUS_FOREGROUNDS[tone], label)).join(badgeSeparator);
+		const withBranch = badges ? withoutBadges + badgeSeparator + badges : withoutBadges;
 		// If the status row gets tight, keep the repository basename rather than
 		// clipping the tail of its path into an unidentifiable ancestor prefix.
 		const cwdSegments = cwd.split("/").filter(Boolean);
@@ -285,12 +356,20 @@ class FramedEditor extends CustomEditor {
 		// session name goes, then the branch, then the path down to its basename.
 		// A branch is an identifier, so it is whole or absent. Only the session
 		// name, free text, may shorten, and only down to SESSION_MIN_COLUMNS.
-		const statusLeft: RowCandidate[] = [
-			...(session ? [{ pre: withBranch + separator, flex: muted(session), minFlex: SESSION_MIN_COLUMNS }] : []),
-			...(branch ? [{ pre: withBranch }] : []),
-			{ pre: text(` ${cwd}`) },
-		];
-		if (compactCwd !== cwd) statusLeft.push({ pre: text(` ${compactCwd}`) });
+		const statusLeft: RowCandidate[] = [];
+		const sessionCandidate = (prefix: string): RowCandidate => ({ pre: prefix + separator, flex: muted(session), minFlex: SESSION_MIN_COLUMNS });
+		if (session) {
+			// Badges only appear beside the full, untrimmed session. When that whole
+			// row cannot fit, the following no-badge rung keeps the usual session
+			// ladder and lets the badge yield first.
+			if (gitBadges.length > 0) statusLeft.push({ pre: `${withBranch}${separator}${muted(session)}` });
+			statusLeft.push(sessionCandidate(withoutBadges));
+		} else if (gitBadges.length > 0) {
+			statusLeft.push({ pre: withBranch });
+		}
+		if (branch) statusLeft.push({ pre: withoutBadges });
+		statusLeft.push({ pre: workspace });
+		if (compactCwd !== cwd) statusLeft.push({ pre: workspaceText(` ${compactCwd}`) });
 		// Bash mode (leading `!`): the sigil flips to a `$` so the mode is visible
 		// at the prompt itself. `!!` keeps the output out of the model's context,
 		// and the host paints that block dim instead of bashMode: so does the sigil.
@@ -320,7 +399,10 @@ class FramedEditor extends CustomEditor {
 			...(elapsed ? [{ pre: ` ${text(activityLabel)}${dim(` ${elapsed}`)}` }] : []),
 			{ pre: ` ${text(activityLabel)}` },
 		];
-		const statusOverlay: RowCandidate[] | undefined = !activity || !activityLabel ? undefined : activity.run ? clock : [...timed, named];
+		const activityOverlay: RowCandidate[] | undefined = !activity || !activityLabel ? undefined : activity.run ? clock : [...timed, named];
+		const draftLabel = !working && !waiting && !this.isShowingAutocomplete() ? this.getDraftLabel() : "";
+		const draftOverlay: RowCandidate[] | undefined = draftLabel ? [{ pre: ` ${accent(draftLabel)}` }] : undefined;
+		const statusOverlay = activityOverlay ?? draftOverlay;
 
 		// The right group is the session's state: usage, cost, persona. Its core
 		// narrows as one ladder; ornaments are decided first, against the full
@@ -357,7 +439,10 @@ class FramedEditor extends CustomEditor {
 			return `${shape.gauge ? `${gauge} ` : ""}${body} `;
 		};
 		const statusWidth = boxWidth - 2 - statusSlotWidth(spinnerColumns, this.deps.spinnerHeight?.() ?? 1);
-		const fullLeft = `${statusLeft[0].pre ?? ""}${statusLeft[0].flex ?? ""}`;
+		// Git badges are ornaments: right-side ornaments are admitted against the
+		// complete workspace/session identity without badges, then badges take the
+		// remaining cells and yield before any branch or session detail does.
+		const fullLeft = session ? `${withoutBadges}${separator}${muted(session)}` : withoutBadges;
 		// The full left group, this right rung and the one-column gap: exactly
 		// when layoutRow keeps both at their widest.
 		const fits = (rung: string) => visibleWidth(fullLeft) + visibleWidth(rung) + 1 <= statusWidth;
@@ -375,6 +460,22 @@ class FramedEditor extends CustomEditor {
 		};
 		if (admit({ quota: 1 }, !!quotaOne && !quotaCore) && admit({ gauge: true }, !!percentText)
 			&& admit({ quota: 2 }, !!quotaTwo) && admit({ window: true }, !!windowText)) admit({ delta: true }, !!runDelta);
+		if (gitBadges.length > 0) {
+			const badgedLeft = session ? `${withBranch}${separator}${muted(session)}` : withBranch;
+			// Evaluate badges against every available right ornament, even when a
+			// narrower row has already surrendered one. This makes them the first
+			// ornament to yield and prevents them from reappearing as room opens.
+			const fullestRight = right({
+				tokens: true,
+				cost: true,
+				window: !!windowText,
+				delta: !!runDelta,
+				gauge: !!percentText,
+				quota: quotaTwo ? 2 : quotaOne ? 1 : 0,
+			});
+			const badgesFitBesideFullIdentity = visibleWidth(badgedLeft) + visibleWidth(fullestRight) + 1 <= statusWidth;
+			if (!badgesFitBesideFullIdentity) statusLeft.shift();
+		}
 		// Then the core: cost goes, then the token count, then the persona trims
 		// and goes, then a hot quota window (or `limit`), and the percentage (in
 		// its warning color past 70%) is the last standing: finally without its
@@ -410,7 +511,8 @@ class FramedEditor extends CustomEditor {
 		const provider = ctx.model?.provider ? stableEmojiWidth(sanitizeInlineText(ctx.model.provider)) : "";
 		const thinkingLevel = ctx.model?.reasoning === true ? this.deps.getThinkingLevel?.() : undefined;
 		const thinkingToken = thinkingColor(thinkingLevel);
-		const levelTail = thinkingToken && thinkingLevel ? separator + theme.fg(thinkingToken, thinkingLevel) : "";
+		const labelSeparator = dim(" · ");
+		const levelTail = thinkingToken && thinkingLevel ? labelSeparator + theme.fg(thinkingToken, thinkingLevel) : "";
 		// provider/model · level → model · level → model alone; only the model trims.
 		const borderLabel: RowCandidate[] = !model ? [] : [
 			...(provider ? [{ pre: `${dim(`${provider}/`)}${model}${levelTail}` }] : []),

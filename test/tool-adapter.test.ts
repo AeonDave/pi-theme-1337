@@ -587,7 +587,7 @@ function fixed(call: Component, output?: Component, renderShell?: "self"): ToolR
 }
 /** A child whose lines change with no signal to anyone. */
 function silent(initial: string) {
-	const child = { lines: [initial], render: () => child.lines, invalidate() {} };
+	const child = { lines: [initial], render: (): readonly string[] => child.lines, invalidate() {} };
 	return child;
 }
 /** Routes every measurement the adapter makes through counters; pi-tui's own components measure on their own. */
@@ -775,23 +775,29 @@ test("freshness (f): every change of the fold decision shows on the next frame",
 	assert.deepEqual(switched.render(70), normalLines);
 });
 
-test("freshness (g): a child that changes its own lines without telling anyone is repainted next frame", () => {
+test("freshness (g): a child that replaces its returned lines is repainted next frame", () => {
 	for (const active of [true, false]) {
 		const call = silent("call v1");
 		const output = silent("output v1");
 		// Self shell when active, native Box when not: both see the same silent children.
+		const nativeRenderers = active ? fixed(call, output, "self") : fixed(call, output);
 		const switched = row(createSwitchableToolView(fixed(call, output, "self"), fixed(call, output), () => active, dependencies));
+		const native = row(nativeRenderers);
 		switched.updateResult(result());
+		native.updateResult(result());
 		const next = () => stripAnsi(switched.render(70).join("\n"));
 		frames(switched);
 		call.lines = ["call v2"];
 		assert.match(next(), /call v2/, `new array, active=${active}`);
+		assert.match(stripAnsi(native.render(70).join("\n")), /call v2/, "the unwrapped host row sees a new line array");
 		frames(switched);
-		output.lines[0] = "output v2"; // the same array, mutated in place
-		assert.match(next(), /output v2/, `in-place mutation, active=${active}`);
+		output.lines = ["output v2"];
+		assert.match(next(), /output v2/, `replacement array, active=${active}`);
+		assert.match(stripAnsi(native.render(70).join("\n")), /output v2/, "the unwrapped host row sees the replacement");
 		frames(switched);
-		output.lines.push("output extra");
-		assert.match(next(), /output v2[\s\S]*output extra/, `grown in place, active=${active}`);
+		output.lines = ["output v2", "output extra"];
+		assert.match(next(), /output v2[\s\S]*output extra/, `replacement array with another line, active=${active}`);
+		assert.match(stripAnsi(native.render(70).join("\n")), /output v2[\s\S]*output extra/, "the unwrapped host row sees the extra line");
 	}
 });
 
@@ -919,7 +925,7 @@ const monitorRow = (renderers: ToolRenderers | undefined, id = "monitor-row", ou
 	new ToolExecutionComponent("monitor", id, { action: "arm" }, { outputPad }, renderers, ui, process.cwd());
 const flatDependencies = { ...dependencies, toolName: "monitor" };
 const launched = "launched auth-review · reviewer · opus-4-8 · high\n    token-tests · tester · sonnet-4-6 · high\nthird line only when expanded";
-const text = (lines: string[]) => lines.map(line => stripAnsi(line).trimEnd());
+const text = (lines: readonly string[]) => lines.map(line => stripAnsi(line).trimEnd());
 
 test("a third-party row is flat while active: one dot, its call, its result under └, no fill and no pad rows", () => {
 	const { renderers, seen } = thirdParty();

@@ -30,6 +30,7 @@ import { KeybindingsManager } from "../node_modules/@earendil-works/pi-coding-ag
 import { loadThemeFromPath, setThemeInstance } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
 import { CustomEntryComponent } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/components/custom-entry.js";
 import { makeFramedEditorFactory } from "../src/editor.ts";
+import { renderHeader } from "../src/header.ts";
 import { nextQuota, nextQuotaMessage, quotaView, type QuotaView } from "../src/quota.ts";
 import { createRunSummaryRow, RUN_SUMMARY_TYPE, RUN_SUMMARY_VERSION, type RunSummaryData } from "../src/run-summary.ts";
 import { normalizeHex } from "../src/background.ts";
@@ -137,7 +138,7 @@ function say(s: Session, text: string) {
 
 const path = (file: string) => `${CWD}/${file}`;
 const caption = (s: Session, width: number, text: string): Lines => ["", s.theme.fg("dim", piTruncateToWidth(` ${text}`, width, "…"))];
-const rows = (width: number, components: Array<{ render(width: number): string[] }>): Lines => components.flatMap(c => c.render(width));
+const rows = (width: number, components: Array<{ render(width: number): readonly string[] }>): Lines => components.flatMap(c => c.render(width));
 
 // ---- scenes ---------------------------------------------------------------
 
@@ -286,6 +287,8 @@ function editorScene(s: Session, width: number): Lines {
 			getThinkingLevel: () => "high",
 			getPersona: () => options.persona,
 			getGitBranch: () => "feat/tool-runs",
+			getGitStatus: () => ({ staged: 2, modified: 1, untracked: 1, conflicted: 0 }),
+			statusStyle: "segmented",
 			getSessionName: () => options.session ?? "fold tallies",
 			getContextUsage: () => ({ tokens: 136_900, contextWindow: 1_000_000, percent: 13.7 }),
 			getCost: () => "~$48.89",
@@ -394,7 +397,8 @@ function scene(name: string, width: number): Lines {
 	const bash = bashScene(s, width);
 	const files = fileScene(s, width);
 	const expanded = expandedScene(s, width, bash.failed);
-	return [header, ...exploration, ...bash.lines, ...files, ...expanded, ...thirdPartyScene(s, width), ...editorScene(s, width), ...summaryScene(s, width)];
+	return [header, ...renderHeader({ width, maxWidth: MAX_WIDTH, minMargin: MIN_MARGIN, palette: name, cwd: CWD, fg: (role, text) => s.theme.fg(role, text) }),
+		...exploration, ...bash.lines, ...files, ...expanded, ...thirdPartyScene(s, width), ...editorScene(s, width), ...summaryScene(s, width)];
 }
 
 // ---- output ---------------------------------------------------------------

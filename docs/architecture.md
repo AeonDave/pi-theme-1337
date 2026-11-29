@@ -18,6 +18,10 @@ Pi extension API ─> index.ts ─> editor.ts ─> frame.ts
 | `src/index.ts` | Extension lifecycle, commands, theme switching, config, and spinner lifecycle. |
 | `src/editor.ts` | Custom editor wrapper that preserves Pi's editing and input behavior. |
 | `src/frame.ts` | Pure frame construction, status layout, and narrow-width degradation. |
+| `src/status-style.ts`, `src/draft.ts` | Pure status styling and approximate draft-label helpers. |
+| `src/header.ts`, `src/header-controller.ts` | Pure compact header layout and public header-slot lifecycle. |
+| `src/git-status.ts` | Pure porcelain parser; never exposes filenames. |
+| `src/git-status-cache.ts`, `src/git-status-reader.ts` | Event-driven cache with stale-result guards, and bounded/cancellable Pi execution. |
 | `src/format.ts` | Pure sanitizers and label, context, cost and run-delta formatting. |
 | `src/tool-activity.ts` | Pure status-row label naming a long-running tool call, and the run clock. |
 | `src/run-summary.ts` | Pure per-run collector and the end-of-run transcript row. |
@@ -147,20 +151,21 @@ Pi channel stay untouched, and HTML export still shows every call.
 
 `/theme-1337` and shutdown restore the presentation changes made by the extension, including the editor, footer, spinner visibility, theme when still owned by the extension, optional widget, and any terminal tint. The editor slot is shared with other extensions, so it is touched only while `getEditorComponent()` still returns this extension's factory: toggling off then reinstalls the factory that held the slot before (falling back to Pi's own editor if that factory throws), while shutdown only empties it and never builds another extension's editor. An editor installed after this one is left in place. A host without `getEditorComponent` gets the earlier behaviour, an unconditional reset.
 
-While the redesign is on, an editor installed over this extension's frame would leave the user with nothing: the frame is the only place the workspace, model, context, cost and spinner are shown, and the footer is empty and Pi's working row hidden. No event announces it, so the empty footer's render compares `getEditorComponent()` with this extension's factory on each UI pass and, from a microtask after that render, hands the chrome back: Pi's footer returns, its working row shows again and this extension's spinner timer stops. Tool rows, the theme, the terminal title and summary rows carry on. The frame is not taken back by itself; the next `/theme-1337` or session start installs it again. The extension only applies UI changes in Pi's interactive TUI mode; RPC, JSON, and print modes do not acquire the redesign or animation timer.
+While the frame is active, an empty footer captures the live branch and extension statuses. Its render hook checks editor ownership. Pi calls the footer's public `dispose()` when another extension replaces it. Disposal also schedules an ownership check, so an extension can install its editor and footer in the same turn. If the editor changed, 1337 stops its spinner and Git probes, shows Pi's working indicator and restores Pi's footer only if its own footer is still mounted. A later custom footer stays in place. Pi exposes no getter for a custom footer that was already installed when 1337 took the slot.
+
+When only the footer changes, the mounted 1337 editor observes palette switches and schedules the same post-render refresh for the tint and spinner. When the editor changes later too, the next activity transition checks ownership again. Tool rows, the theme, the terminal title and summary rows stay active when another editor takes over. The next `/theme-1337` enable or session start installs the frame again. These UI changes run in Pi's interactive TUI.
 
 Pi owns notices, dialogs, widgets, retry indicators, compaction indicators, and other status channels. The extension keeps these host channels intact and does not replace them with a footer status row.
 
 ## Development dependencies
 
-The two Pi development packages are pinned to 1.5.2, the latest published
-release. That release already depends on `undici` 8.12.3, which includes the
-fixes for the reported
-[Undici advisories](https://github.com/nodejs/undici/releases/tag/v8.12.2), so
-the root override that earlier pins needed is gone. Check the host's own pin
-again when updating the matched Pi development packages.
+The two Pi development packages are pinned to the installed 1.7.0 release.
+Host packages remain wildcard peers for package loading; this does not promise
+support for older Pi releases. Keep the development pair and lockfile aligned.
 
 ## Inspirations
+
+The segmented status row, compact welcome header and Git counters were informed by [pi-powerline-footer](https://github.com/nicobailon/pi-powerline-footer). The optional draft-size indicator was informed by [pi-input-revamp](https://github.com/ItsNerisma/pi-input-revamp). Both features use Pi's public API and the active palette.
 
 The compact transcript's visual direction was informed by [pi-polish](https://github.com/Pringled/pi-extensions/tree/main/packages/pi-polish) and [pi-context-bar](https://github.com/Pringled/pi-extensions/tree/main/packages/pi-context-bar). pi-1337 is an independent implementation adapted to its palettes and framed editor.
 

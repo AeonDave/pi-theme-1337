@@ -3,12 +3,17 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
-test("footer render only detects a theme switch; I/O and UI mutation stay outside render", () => {
+test("the footer and its editor fallback schedule theme switches outside render", () => {
 	const source = readFileSync(join(import.meta.dirname, "..", "src", "index.ts"), "utf8");
 	const body = source.match(/const renderFooter = \(\) => \{([\s\S]*?)\n\s*\};/)?.[1];
 	assert.ok(body, "renderFooter body not found");
-	assert.doesNotMatch(body, /refreshThemeConfig\s*\(/, "renderFooter performs synchronous config I/O and widget mutation");
-	assert.match(body, /scheduleThemeConfigRefresh\s*\(/, "theme switches still need a deferred refresh");
+	const observer = source.match(/const observeExtensionRender = [\s\S]*?\n\t\};/)?.[0];
+	const fallback = source.match(/const observeUnownedFrame = [\s\S]*?\n\t\};/)?.[0];
+	assert.ok(observer && fallback, "both render observers exist");
+	assert.match(body, /observeExtensionRender\(ctx, data\)/);
+	assert.match(fallback, /observeExtensionRender\(ctx, footerData\)/);
+	assert.doesNotMatch([body, observer, fallback].join("\n"), /refreshThemeConfig\s*\(/, "render must defer config I/O and widget mutation");
+	assert.match(observer, /scheduleThemeConfigRefresh\s*\(/, "theme switches still need a deferred refresh");
 });
 
 test("footer render only notices a displaced editor; handing the chrome back waits for a microtask", () => {
@@ -17,7 +22,7 @@ test("footer render only notices a displaced editor; handing the chrome back wai
 	assert.ok(body, "renderFooter body not found");
 	assert.match(body, /scheduleDisplacementCheck\s*\(/);
 	assert.doesNotMatch(body, /setFooter\s*\(|setWorkingVisible\s*\(|setEditorComponent\s*\(|stopSpinner\s*\(/, "renderFooter mutates chrome during render");
-	const scheduled = source.match(/const scheduleDisplacementCheck = [\s\S]*?\n\t\};/)?.[0];
+	const scheduled = source.match(/function scheduleDisplacementCheck\([\s\S]*?\n\t\}/)?.[0];
 	assert.ok(scheduled?.includes("queueMicrotask("), "the hand-back runs from a microtask");
 });
 

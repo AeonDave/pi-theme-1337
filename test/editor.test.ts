@@ -12,6 +12,7 @@ import { chooseBox } from "../src/width.ts";
 import { stripAnsi, useTerminalMetrics } from "../src/width.ts";
 import { shortCwd, type ContextUsageLike } from "../src/format.ts";
 import { nextQuota, nextQuotaMessage, quotaView, QUOTA_STALE_MS, type QuotaView } from "../src/quota.ts";
+import type { GitStatus } from "../src/git-status.ts";
 import type { Activity } from "../src/tool-activity.ts";
 
 const identity = (text: string) => text;
@@ -20,18 +21,19 @@ const PALETTES = ["1337", "1337-amber", "1337-ice", "1337-cyber", "1337-cyberpun
 const THINKING_TOKENS = { minimal: "thinkingMinimal", low: "thinkingLow", medium: "thinkingMedium", high: "thinkingHigh", xhigh: "thinkingXhigh", max: "thinkingMax" } as const;
 
 /** Use actual bundled palettes and the host's ANSI emitter, not marker strings. */
-function statusTheme(name: string): Theme {
+function statusTheme(name: string, mode: "truecolor" | "256color" = "truecolor"): Theme {
 	const palette = JSON.parse(readFileSync(new URL(`../themes/${name}.json`, import.meta.url), "utf8"));
 	const resolve = (value: string | number): string | number =>
 		typeof value === "string" && value in palette.vars ? resolve(palette.vars[value]) : value;
 	const colors = Object.fromEntries(Object.entries(palette.colors).map(([key, value]) => [key, resolve(value as string | number)]));
-	return new Theme(colors as ConstructorParameters<typeof Theme>[0], colors as ConstructorParameters<typeof Theme>[1], "truecolor");
+	return new Theme(colors as ConstructorParameters<typeof Theme>[0], colors as ConstructorParameters<typeof Theme>[1], mode);
 }
 
 interface FixtureOptions {
 	height?: number;
 	columns?: number;
 	color?: { kind: "rgb"; r: number; g: number; b: number };
+	colorMode?: "truecolor" | "256color";
 	working?: boolean;
 	waiting?: boolean;
 	activity?: () => Activity | undefined;
@@ -41,14 +43,17 @@ interface FixtureOptions {
 	persona?: string;
 	provider?: string;
 	modelId?: string;
+	statusStyle?: "segmented" | "classic";
+	draftTokens?: boolean;
+	gitStatus?: GitStatus;
 }
 
 function statusFixture(options: FixtureOptions = {}) {
-	const ui = { theme: statusTheme("1337") };
+	const ui = { theme: statusTheme("1337", options.colorMode) };
 	const state = {
 		usage: { tokens: 136_900, contextWindow: 1_000_000, percent: 13 } as ContextUsageLike | undefined,
 		persona: ("persona" in options ? options.persona : "Elite") as string | undefined,
-		branch: "main",
+		branch: "main" as string | null,
 		session: "review" as string | undefined,
 		cost: "~$48.89",
 		delta: "+$1.24",
@@ -61,6 +66,9 @@ function statusFixture(options: FixtureOptions = {}) {
 		ctx: { cwd: options.cwd ?? "/work/repo", model, ui } as unknown as ExtensionContext,
 		getPersona: () => state.persona,
 		getGitBranch: () => state.branch,
+		getGitStatus: () => options.gitStatus,
+		statusStyle: options.statusStyle,
+		draftTokens: options.draftTokens,
 		getSessionName: () => state.session,
 		getContextUsage: () => state.usage,
 		getCost: () => state.cost,
@@ -126,6 +134,184 @@ test("status hierarchy uses active palette roles without adding columns or anoth
 		assert.ok(!/agents?\b/.test(stripAnsi(rows.join("\n"))), "no agent count");
 		assert.ok(!stripAnsi(row).includes("gpt"), "no model on the status row");
 	}
+});
+
+function assertForegroundOnly(row: string, message: string): void {
+	// Match whole foreground codes so a palette index or RGB channel cannot be mistaken for an attribute.
+	const foreground = /\x1b\[(?:0|3[0-7]|39|9[0-7]|38;5;\d+|38;2;\d+;\d+;\d+)m/g;
+	assert.equal(row.replace(foreground, ""), stripAnsi(row), message);
+}
+
+test("segmented style stays unfilled and uses the same semantic row with palette separators", () => {
+	const segmented = statusFixture({ statusStyle: "segmented" });
+	const classic = statusFixture();
+	const row = segmented.status(200);
+	const plain = stripAnsi(row);
+	assert.match(plain, / \/work\/repo › main › review/);
+	assert.match(plain, /136\.9k\/1M › 13% › ~\$48\.89 \+\$1\.24 › Elite/);
+	assert.ok(!/[\uE000-\uF8FF]/u.test(plain), "no private-use glyphs");
+	for (const name of PALETTES) {
+		segmented.ui.theme = statusTheme(name);
+		const themed = segmented.status(200);
+		assert.equal(stripAnsi(themed), plain, `${name}: palette switches preserve status geometry and content`);
+		assert.ok(themed.includes(segmented.ui.theme.fg("accent", " /work/repo")), `${name}: workspace uses the accent foreground`);
+		assert.ok(themed.includes(segmented.ui.theme.fg("success", "main")), `${name}: branch uses the success foreground`);
+		assert.ok(themed.includes(segmented.ui.theme.fg("muted", "review")), `${name}: session identity recedes`);
+		assert.ok(themed.includes(segmented.ui.theme.fg("muted", " › ")), `${name}: separators use the muted foreground`);
+		assertForegroundOnly(themed, `${name}: no background or inverse video styling`);
+	}
+	assert.equal(segmented.editor.render(200).length, classic.editor.render(200).length, "the style adds no rows");
+	for (let width = 20; width <= 200; width++) {
+		assert.equal(visibleWidth(segmented.status(width)), visibleWidth(classic.status(width)), `@${width}: geometry stays fixed`);
+	}
+});
+
+test("explicit classic statusStyle is byte-identical to the omitted setting", () => {
+	const omitted = statusFixture();
+	const classic = statusFixture({ statusStyle: "classic" });
+	for (let width = 20; width <= 200; width++) {
+		assert.deepEqual(classic.editor.render(width), omitted.editor.render(width), `@${width}`);
+	}
+});
+
+test("segmented workspace remains accent text without a branch and on its compact path rung", () => {
+	const fixture = statusFixture({ statusStyle: "segmented", cwd: "/work/nested/repo" });
+	const { ui, state, status } = fixture;
+	state.branch = null;
+	const noBranch = status(200);
+	const workspace = shortCwd("/work/nested/repo");
+	assert.ok(stripAnsi(noBranch).includes(` ${workspace} › review`));
+	assert.ok(noBranch.includes(ui.theme.fg("accent", ` ${workspace}`)), "the workspace stays accent colored when the branch is absent");
+
+	let compact = "";
+	for (let width = 200; width >= 20; width--) {
+		const candidate = status(width);
+		if (stripAnsi(candidate).includes("…/repo")) {
+			compact = candidate;
+			break;
+		}
+	}
+	assert.ok(compact, "the compact basename rung is reachable");
+	assert.ok(compact.includes(ui.theme.fg("accent", " …/repo")), "the compact path remains accent text");
+});
+
+test("segmented status has no background or inverse styling in truecolor or indexed modes", () => {
+	for (const colorMode of ["truecolor", "256color"] as const) {
+		const fixture = statusFixture({ statusStyle: "segmented", colorMode });
+		const row = fixture.status(200);
+		assert.match(stripAnsi(row), / \/work\/repo › main/);
+		assert.ok(row.includes(fixture.ui.theme.fg("accent", " /work/repo")), `${colorMode}: workspace accent is emitted`);
+		assert.ok(row.includes(fixture.ui.theme.fg("success", "main")), `${colorMode}: branch success is emitted`);
+		assertForegroundOnly(row, `${colorMode}: no background or inverse video styling`);
+		assert.equal(visibleWidth(row), visibleWidth(stripAnsi(row)), `${colorMode}: ANSI styling does not alter measured cells`);
+	}
+});
+
+test("Git badges are colored whole ornaments and yield before branch/session detail", () => {
+	const fixture = statusFixture({
+		gitStatus: { staged: 2, modified: 3, untracked: 1, conflicted: 1 },
+	});
+	const { ui, status, state } = fixture;
+	state.quota = quotaOf(43, 12);
+	const wide = status(200);
+	for (const [role, label] of [["success", "+2"], ["warning", "~3"], ["dim", "?1"], ["error", "!1"]] as const) {
+		assert.ok(wide.includes(ui.theme.fg(role, label)), `${label} keeps its semantic role`);
+	}
+	const seen = { badges: false, noBadgesFullIdentity: false };
+	let badgesDropped = false;
+	for (let width = 200; width >= 28; width--) {
+		const plain = stripAnsi(status(width));
+		const hasBadges = ["+2", "~3", "?1", "!1"].every((badge) => plain.includes(badge));
+		if (badgesDropped) assert.ok(!hasBadges, `@${width}: a surrendered badge never reappears as ornaments drop`);
+		if (hasBadges) {
+			seen.badges = true;
+			assert.match(plain, /main .*review/, `@${width}: badges keep branch and session whole`);
+		}
+		else if (seen.badges) badgesDropped = true;
+		if (!hasBadges && plain.includes("main") && plain.includes("review")) seen.noBadgesFullIdentity = true;
+		assert.doesNotMatch(plain, /ma…|mai…|rev…/, `@${width}: identifiers are never clipped`);
+	}
+	assert.ok(seen.badges && seen.noBadgesFullIdentity, "badges appear when room allows and yield while full identity remains");
+});
+
+test("draft meter uses expanded text, caches spinner renders, and preserves the host onChange callback", () => {
+	const { editor, ui } = statusFixture({ draftTokens: true });
+	let expandedReads = 0;
+	const expandedPaste = "x".repeat(1600); // Pi estimates this user-text block at 400 tokens.
+	editor.getExpandedText = () => { expandedReads++; return expandedPaste; };
+	let changes = 0;
+	const hostOnChange = () => { changes++; };
+	editor.onChange = hostOnChange;
+	const initial = editor.render(200);
+	const initialStatus = initial.at(-2)!;
+	assert.ok(initialStatus.includes(ui.theme.fg("accent", "~400 tok")), "the count is in the borrowed workspace slot");
+	assert.equal(initial.length, statusFixture().editor.render(200).length, "the meter does not add a row");
+	assert.equal(expandedReads, 1);
+	editor.render(200);
+	assert.equal(expandedReads, 1, "spinner-only redraws reuse the token count");
+
+	editor.setText("replacement");
+	editor.render(200);
+	assert.equal(expandedReads, 2, "programmatic replacement invalidates the meter");
+	editor.insertTextAtCursor(" paste");
+	editor.render(200);
+	assert.equal(expandedReads, 3, "programmatic insertion invalidates the meter");
+	editor.handleInput("x");
+	assert.equal(editor.onChange, hostOnChange, "editor wiring never replaces Pi's callback");
+	assert.ok(changes > 0, "the preserved host callback still receives edits");
+	editor.render(200);
+	assert.equal(expandedReads, 4, "interactive mutations refresh the meter");
+	editor.invalidate();
+	editor.render(200);
+	assert.equal(expandedReads, 5, "public invalidation refreshes potentially changed host text");
+});
+
+test("returning from an unframed narrow viewport restores the host's mouse layout", () => {
+	const direct = statusFixture().editor;
+	const resized = statusFixture().editor;
+	for (const editor of [direct, resized]) {
+		editor.setText("1234567890".repeat(16));
+		editor.render(80);
+	}
+	resized.render(7);
+	resized.render(80);
+	const click: TuiMouseEvent = { type: "click", button: "left", x: 10, y: 2, width: 80, height: 40, screenX: 10, screenY: 2, shift: false, alt: false, ctrl: false };
+	direct.handleMouse(click);
+	resized.handleMouse(click);
+	assert.deepEqual(resized.getCursor(), direct.getCursor());
+});
+
+test("a single asynchronous Tab completion updates the drawn input and draft estimate", async () => {
+	const { editor, status } = statusFixture({ draftTokens: true });
+	const completedText = "selected.txt" + "/part".repeat(240);
+	const item = { label: "selected.txt", value: completedText };
+	let resolve!: (value: { prefix: string; items: typeof item[] }) => void;
+	const suggestions = new Promise<{ prefix: string; items: typeof item[] }>(done => { resolve = done; });
+	editor.setAutocompleteProvider({
+		getSuggestions: () => suggestions,
+		applyCompletion: () => ({ lines: [completedText], cursorLine: 0, cursorCol: completedText.length }),
+	});
+	editor.setText("file-");
+	editor.handleInput("\t");
+	assert.doesNotMatch(stripAnsi(status()), /~\d+ tok/); // Pi draws the old draft while it awaits suggestions.
+	resolve({ prefix: "file-", items: [item] });
+	await new Promise<void>(done => setImmediate(done));
+	assert.equal(editor.getText(), completedText);
+	const visible = stripAnsi(editor.render(200).join("\n"));
+	assert.match(visible, /selected\.txt/);
+	assert.match(visible, /~303 tok/);
+});
+
+test("draft meter hides short expanded text and waits while the workspace has active work", () => {
+	const short = statusFixture({ draftTokens: true });
+	short.editor.getExpandedText = () => "x".repeat(1020); // 255 tokens under Pi's conservative chars/4 estimator.
+	assert.doesNotMatch(stripAnsi(short.status(200)), /~\d+(?:\.\d+)?k? tok/);
+
+	const working = statusFixture({ draftTokens: true, working: true });
+	let reads = 0;
+	working.editor.getExpandedText = () => { reads++; return "x".repeat(2000); };
+	assert.doesNotMatch(stripAnsi(working.status(200)), /~\d+(?:\.\d+)?k? tok/);
+	assert.equal(reads, 0, "draft text is not estimated while the editor is working");
 });
 
 test("without a persona the right group simply ends after the cost", () => {
@@ -903,6 +1089,14 @@ test("an activity paints over the workspace and never moves the right group", ()
 	const wide = status(140);
 	assert.ok(wide.includes(ui.theme.fg("text", "Running npm test…")), "the label uses the workspace slot's own role");
 	assert.ok(stripAnsi(wide).includes("[▰▱▱▱▱] 136.9k/1M · 13% · ~$48.89 +$1.24 · Elite"), "the ornaments are not evicted by a label");
+	const segmentedIdle = statusFixture({ statusStyle: "segmented" });
+	const segmentedBefore = segmentedIdle.status(140);
+	const segmentedBusy = statusFixture({ statusStyle: "segmented", working: true, activity });
+	const segmentedAfter = segmentedBusy.status(140);
+	const segmentedRight = rightStart(segmentedBefore, segmentedIdle);
+	assert.ok(segmentedAfter.endsWith(segmentedBefore.slice(segmentedRight)), "activity overlay keeps the segmented row's right group byte-identical");
+	assert.ok(!segmentedAfter.includes(ui.theme.fg("accent", " /work/repo")), "the workspace leaves with the activity overlay");
+	assert.ok(stripAnsi(segmentedAfter).includes(" › "), "the row keeps the shared separator in the overlay");
 });
 
 for (const persona of ["Elite", undefined]) {

@@ -28,8 +28,8 @@ Both Skynet profiles activate one triangle at a time:
 △ △     ▲ △     △ ▲
 ```
 
-Both Skynet profiles use the crimson `#d51f2a` pyramid; all other profiles
-retain their palette's semantic accent. Cyberpunk 2077 uses a cyan-blue accent
+Both Skynet profiles use the crimson `#ff5f6b` pyramid. All other profiles
+use their palette's semantic accent. Cyberpunk 2077 uses a cyan-blue accent
 (`#52c9ff`), and Edgerunner uses a cyan accent (`#00e6e6`). The explicit color
 override belongs only to the Skynet sidecars, not either theme palette.
 
@@ -42,7 +42,7 @@ For `my-theme.json`, put the profile in `my-theme.pi1337`:
   "spinner": {
     "frames": [[" ▲ ", "△ △"], [" △ ", "▲ △"], [" △ ", "△ ▲"]],
     "intervalMs": 180,
-    "color": "#d51f2a"
+    "color": "#ff5f6b"
   }
 }
 ```

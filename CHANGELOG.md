@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.6.0] - 2026-11-29
+
+- Refresh the framed prompt and its draft estimate when Pi completes a unique Tab suggestion asynchronously. Restore mouse positioning after resizing through the bare editor layout.
+- Brighten the shared Skynet spinner for readability on both HUD palettes.
+- Preserve a footer installed after 1337 when toggling the redesign or yielding the editor to another extension.
+- Add a segmented status row with palette-colored text and thin chevrons on the terminal background. The `classic` setting keeps the dotted row.
+- Add a compact palette-aware startup header and cached read-only Git change counters.
+- Add an opt-in approximate long-draft token label using Pi's estimator and expanded pasted text.
+- Pin both Pi development packages to 1.7.0.
+
 ## [0.5.1] - 2026-11-18
 
 - Publish to npm as `@aeondave/pi-theme-1337`: install with

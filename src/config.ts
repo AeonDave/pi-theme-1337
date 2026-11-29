@@ -14,12 +14,17 @@
  * | `PI_1337_SUMMARY`        | `on`         | Appends one summary row when a run that used tools, was interrupted or failed settles; `off` writes none and hides existing ones. |
  * | `PI_1337_TITLE`          | `on`         | Shows the run state in the terminal title (`● Running npm test… — repo`); `off` never touches the title. |
  * | `PI_1337_QUOTA`          | `on`         | Shows the subscription quota a provider reports in the status row (`5h 43% · wk 12%`); `off` reads nothing and registers no handler. |
+ * | `PI_1337_STATUS_STYLE`   | `segmented`  | Palette-colored text with thin chevrons. Use `classic` for dotted separators. |
+ * | `PI_1337_HEADER`         | `on`         | Compact palette-aware startup header. |
+ * | `PI_1337_GIT_STATUS`     | `on`         | Cached read-only Git change counters beside the branch. |
+ * | `PI_1337_DRAFT_TOKENS`   | `off`        | Approximate long-draft size from Pi's native estimator. |
  * | `PI_1337_MAX_WIDTH`      | `100`      | Widest framed editor box, in columns; `0`/`full` removes the cap. Values below 40 are raised to 40. |
  */
 
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import type { StatusStyle } from "./status-style.ts";
 
 /**
  * This extension's state directory — `<agent-dir>/1337-theme/`, namespaced the
@@ -50,6 +55,10 @@ export interface ConfigFileSettings {
 	summary?: boolean;
 	title?: boolean;
 	quota?: boolean;
+	header?: boolean;
+	gitStatus?: boolean;
+	draftTokens?: boolean;
+	statusStyle?: string;
 	theme?: string;
 	thinkingLabel?: string;
 	copyKey?: string;
@@ -103,6 +112,10 @@ export function configFileSettings(): ConfigFileSettings {
 	if (typeof src.summary === "boolean") out.summary = src.summary;
 	if (typeof src.title === "boolean") out.title = src.title;
 	if (typeof src.quota === "boolean") out.quota = src.quota;
+	if (typeof src.header === "boolean") out.header = src.header;
+	if (typeof src.gitStatus === "boolean") out.gitStatus = src.gitStatus;
+	if (typeof src.draftTokens === "boolean") out.draftTokens = src.draftTokens;
+	if (typeof src.statusStyle === "string") out.statusStyle = src.statusStyle;
 	if (typeof src.theme === "string") out.theme = src.theme;
 	if (typeof src.thinkingLabel === "string") out.thinkingLabel = src.thinkingLabel;
 	if (typeof src.copyKey === "string") out.copyKey = src.copyKey;
@@ -159,7 +172,7 @@ const THEME_ALIASES: Record<string, string> = {
 function paletteFrom(value: string | undefined): string | undefined {
 	const raw = value?.trim().toLowerCase();
 	if (!raw || raw === "on" || raw === "off") return undefined;
-	if (raw in THEME_ALIASES) return THEME_ALIASES[raw];
+	if (Object.hasOwn(THEME_ALIASES, raw)) return THEME_ALIASES[raw];
 	if (isBundledTheme(raw)) return raw;
 	return undefined;
 }
@@ -294,6 +307,28 @@ export function quotaEnabled(): boolean {
 	return onOffSetting(process.env.PI_1337_QUOTA, configFileSettings().quota, true);
 }
 
+/** The default status style separates text with thin chevrons. */
+export function statusStyle(): StatusStyle {
+	const parse = (value: string | undefined) => {
+		const name = value?.trim().toLowerCase();
+		return name === "segmented" || name === "classic" ? name : undefined;
+	};
+	return parse(process.env.PI_1337_STATUS_STYLE) ?? parse(configFileSettings().statusStyle) ?? "segmented";
+}
+
+export function headerEnabled(): boolean {
+	return onOffSetting(process.env.PI_1337_HEADER, configFileSettings().header, true);
+}
+
+export function gitStatusEnabled(): boolean {
+	return onOffSetting(process.env.PI_1337_GIT_STATUS, configFileSettings().gitStatus, true);
+}
+
+/** Draft estimates are opt-in; they never alter the session's reported context. */
+export function draftTokensEnabled(): boolean {
+	return onOffSetting(process.env.PI_1337_DRAFT_TOKENS, configFileSettings().draftTokens, false);
+}
+
 /** Box cap when nothing valid is configured: the redesign's original width. */
 export const DEFAULT_MAX_WIDTH = 100;
 /** A cap below this leaves too few columns for the input and its status row to read. */
@@ -328,6 +363,10 @@ export interface ResolvedSettings {
 	summary: boolean;
 	title: boolean;
 	quota: boolean;
+	header: boolean;
+	gitStatus: boolean;
+	draftTokens: boolean;
+	statusStyle: StatusStyle;
 	autoTheme: boolean;
 	theme?: string;
 	thinkingLabel: string;
@@ -347,6 +386,10 @@ export function resolveSettings(): ResolvedSettings {
 		summary: summaryEnabled(),
 		title: titleEnabled(),
 		quota: quotaEnabled(),
+		header: headerEnabled(),
+		gitStatus: gitStatusEnabled(),
+		draftTokens: draftTokensEnabled(),
+		statusStyle: statusStyle(),
 		autoTheme: autoThemeEnabled(),
 		theme: process.env.PI_1337_THEME === undefined ? configPalette() : envPalette(),
 		thinkingLabel: hiddenThinkingLabel(),

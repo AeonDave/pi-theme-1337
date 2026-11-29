@@ -47,6 +47,10 @@ afterEach(() => {
 	delete process.env.PI_1337_SUMMARY;
 	delete process.env.PI_1337_TITLE;
 	delete process.env.PI_1337_QUOTA;
+	delete process.env.PI_1337_HEADER;
+	delete process.env.PI_1337_GIT_STATUS;
+	delete process.env.PI_1337_DRAFT_TOKENS;
+	delete process.env.PI_1337_STATUS_STYLE;
 	delete process.env.PI_1337_POLISH;
 	delete process.env.PI_1337_MAX_WIDTH;
 	delete process.env.PI_1337_STATE_DIR;
@@ -123,6 +127,13 @@ test("isBundledTheme recognizes exactly the thirteen shipped palettes", () => {
 	assert.ok(!isBundledTheme("dark"));
 	assert.ok(!isBundledTheme("1337-custom")); // unknown sibling names are not ours to claim
 	assert.ok(!isBundledTheme(undefined));
+});
+
+test("unknown palette aliases cannot override a saved skin via an inherited object key", () => {
+	for (const name of ["constructor", "__proto__"]) {
+		process.env.PI_1337_THEME = name;
+		assert.equal(chooseStartupTheme("1337-skynet"), "1337-skynet");
+	}
 });
 
 test("backgroundEnv forwards the raw PI_1337_BG (undefined when unset) for the resolver", () => {
@@ -302,6 +313,8 @@ for (const [name, accessor, env] of [
 	["run summary", "summary", "PI_1337_SUMMARY"],
 	["terminal title", "title", "PI_1337_TITLE"],
 	["subscription quota", "quota", "PI_1337_QUOTA"],
+	["compact header", "header", "PI_1337_HEADER"],
+	["git counters", "gitStatus", "PI_1337_GIT_STATUS"],
 ] as const) {
 	test(`${name} defaults on and allows file/env opt-out`, () => {
 		delete process.env[env];
@@ -329,6 +342,31 @@ test("resolveSettings merges env over file over defaults", () => {
 	assert.equal(s.thinkingLabel, "file label");
 	assert.equal(s.disable, false);
 	assert.equal(s.background, undefined);
+});
+
+test("draft token estimate is opt-in with env over file resolution", () => {
+	assert.equal(resolveSettings().draftTokens, false);
+	withConfigFile(JSON.stringify({ draftTokens: true }));
+	assert.equal(resolveSettings().draftTokens, true);
+	process.env.PI_1337_DRAFT_TOKENS = "off";
+	assert.equal(resolveSettings().draftTokens, false);
+	process.env.PI_1337_DRAFT_TOKENS = " ON ";
+	assert.equal(resolveSettings().draftTokens, true);
+	delete process.env.PI_1337_DRAFT_TOKENS;
+	withConfigFile(JSON.stringify({ draftTokens: "true" }));
+	assert.equal(resolveSettings().draftTokens, false);
+});
+
+test("status style validates each precedence level", () => {
+	assert.equal(resolveSettings().statusStyle, "segmented");
+	withConfigFile(JSON.stringify({ statusStyle: " CLASSIC " }));
+	assert.equal(resolveSettings().statusStyle, "classic");
+	process.env.PI_1337_STATUS_STYLE = "segmented";
+	assert.equal(resolveSettings().statusStyle, "segmented");
+	process.env.PI_1337_STATUS_STYLE = "invalid";
+	assert.equal(resolveSettings().statusStyle, "classic");
+	withConfigFile(JSON.stringify({ statusStyle: "invalid" }));
+	assert.equal(resolveSettings().statusStyle, "segmented");
 });
 
 test("polish resolution: env on/off wins, anything else defers to the file, then on", () => {

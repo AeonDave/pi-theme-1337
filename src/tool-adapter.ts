@@ -48,7 +48,7 @@ type Slot = {
 	lane?: Lane;
 	children?: Component[];
 	pad?: number;
-	clip?: { width: number; input: string[]; output: string[] };
+	clip?: { width: number; input: readonly string[]; output: readonly string[] };
 	flat?: FlatMemo;
 };
 /**
@@ -63,22 +63,22 @@ type FlatMemo = {
 	theme: Theme;
 	dot: string;
 	connector: string;
-	call: string[];
-	result: string[];
+	call: readonly string[];
+	result: readonly string[];
 	callChild: Component;
 	resultChild: Component;
 	row: FlatRow;
 };
 const empty: Component = { render: () => [], invalidate() {} };
 const normal: GroupDecision = { kind: "normal" };
-const noLines: string[] = [];
-function sameLines(last: string[], lines: string[]): boolean {
+const noLines: readonly string[] = [];
+function sameLines(last: readonly string[], lines: readonly string[]): boolean {
 	if (last.length !== lines.length) return false;
 	for (let i = 0; i < lines.length; i++) if (last[i] !== lines[i]) return false;
 	return true;
 }
 
-function allFit(lines: string[], width: number): boolean {
+function allFit(lines: readonly string[], width: number): boolean {
 	for (const line of lines) if (!isImageProtocolLine(line) && visibleWidth(line) > width) return false;
 	return true;
 }
@@ -91,7 +91,7 @@ const isText = (line: unknown): line is string => typeof line === "string";
 /** A line the flat shell can neither prefix nor clip: an image-protocol payload, or not text at all. */
 const isUnframeable = (line: unknown): boolean => !isText(line) || isImageProtocolLine(line);
 
-function clipOnce(slot: Slot, lines: string[], width: number): string[] {
+function clipOnce(slot: Slot, lines: readonly string[], width: number): readonly string[] {
 	const last = slot.clip;
 	if (last && last.width === width && sameLines(last.input, lines)) return last.output;
 	// Measuring a styled line is the host ruler's fast path, truncating one is not:
@@ -242,7 +242,7 @@ function createAdapter(
 		// Rebuilt only for another lane, shell kind or child; addChild/setPaddingX
 		// would drop Box's cache, so neither runs on an unchanged frame.
 		// The children are compared in place: nothing is allocated on an unchanged frame.
-		const renderSlot = (slot: Slot, lane: Lane, first: Component, second: Component | undefined, width: number): string[] => {
+		const renderSlot = (slot: Slot, lane: Lane, first: Component, second: Component | undefined, width: number): readonly string[] => {
 			const self = lane.renderers.renderShell === "self";
 			const kept = slot.children;
 			if (!slot.shell || slot.lane !== lane || (slot.shell instanceof Box) === self ||
@@ -271,7 +271,7 @@ function createAdapter(
 		// line carries an image-protocol payload or is not a string at all — that
 		// row cannot be prefixed or clipped, so the host box takes it (its Box
 		// paints a non-string line as the text it coerces to; nothing here throws).
-		const renderFlat = (slot: Slot, call: Component, result: Component, width: number, resultOnly: boolean): string[] | undefined => {
+		const renderFlat = (slot: Slot, call: Component, result: Component, width: number, resultOnly: boolean): readonly string[] | undefined => {
 			const ctx = row.context;
 			const inner = flatInnerWidth(width, ctx.outputPad);
 			const callLines = call === empty ? noLines : call.render(inner);
@@ -354,7 +354,7 @@ function createAdapter(
 						lane.resultFallbackKey = undefined;
 					}
 				},
-				render(width: number): string[] {
+				render(width: number): readonly string[] {
 					if (width <= 0) return [];
 					const active = isActive();
 					const lane = laneFor(active);
@@ -385,7 +385,7 @@ function createAdapter(
 						lane.resultFallbackKey = undefined;
 					}
 				},
-				render(width: number): string[] {
+				render(width: number): readonly string[] {
 					if (width <= 0) return [];
 					const active = isActive();
 					const lane = laneFor(active);

@@ -41,7 +41,7 @@ import {
 import type { KeyId } from "@earendil-works/pi-tui";
 import { avatarImageColumns, layoutAvatarRows, type AvatarFrames, type AvatarState, parseAvatar, selectAvatar } from "./avatar.ts";
 import { OSC11_RESET, osc11Set, resolveBackground, resolveBackgroundHex } from "./background.ts";
-import { activityEnabled, autoThemeEnabled, backgroundEnv, chooseStartupTheme, copyShortcut, groupsEnabled, hiddenThinkingLabel, isDisabled, maxBoxWidth, polishEnabled, quotaEnabled, resetConfigCache, summaryEnabled, titleEnabled } from "./config.ts";
+import { activityEnabled, autoThemeEnabled, backgroundEnv, chooseStartupTheme, copyShortcut, draftTokensEnabled, gitStatusEnabled, groupsEnabled, headerEnabled, hiddenThinkingLabel, isDisabled, maxBoxWidth, polishEnabled, quotaEnabled, resetConfigCache, statusStyle, summaryEnabled, titleEnabled } from "./config.ts";
 import { makeFramedEditorFactory, type EditorFactory } from "./editor.ts";
 import { costTotal, formatCost, formatRunDelta, parseBackgroundStatus, parsePersonaCost, type ContextUsageLike } from "./format.ts";
 import { CODEX_RATE_LIMITS_EVENT, CODEX_STREAM_API, EMPTY_QUOTA, nextQuota, nextQuotaEvent, nextQuotaMessage, quotaView, type QuotaState, type QuotaView } from "./quota.ts";
@@ -55,6 +55,9 @@ import { createFlatToolView, createSwitchableToolView } from "./tool-adapter.ts"
 import { createToolRunRegistry, type ToolRunRegistry } from "./tool-groups.ts";
 import { isPolishedTool } from "./tool-lexicon.ts";
 import { createToolView } from "./tool-view.ts";
+import { createGitStatusCache } from "./git-status-cache.ts";
+import { createGitStatusReader } from "./git-status-reader.ts";
+import { createHeaderController } from "./header-controller.ts";
 
 // Measure with the renderer's own ruler, never a copy of it. A row measured one
 // column short pads past the terminal edge, wraps, and desynchronizes pi's
@@ -120,6 +123,8 @@ export default function pi1337(pi: ExtensionAPI) {
 	let disposeOutOfBandRedrawGuard: (() => void) | undefined;
 	let activeEditor: { getText(): string } | undefined;
 	let footerData: ReadonlyFooterDataProvider | undefined;
+	let footerGeneration = 0;
+	let ownedFooterGeneration: number | undefined;
 	let branchUnsub: (() => void) | undefined; // git-branch change subscription (re-render the status row)
 	let themeApplied = false;
 	let previousTheme: string | undefined;
@@ -158,6 +163,20 @@ export default function pi1337(pi: ExtensionAPI) {
 	const ownEditorFactories = new WeakSet<object>(); // every factory this instance made
 	// Read once, like the other settings: /reload applies a change.
 	const maxWidth = maxBoxWidth();
+	const rowStyle = statusStyle();
+	const draftTokens = draftTokensEnabled();
+	const header = headerEnabled() ? createHeaderController({ maxWidth, minMargin: MIN_MARGIN }) : undefined;
+	const gitReader = gitStatusEnabled() ? createGitStatusReader((...args) => pi.exec(...args)) : undefined;
+	const gitStatus = gitReader ? createGitStatusCache({ read: gitReader.read, notify: () => requestRender() }) : undefined;
+	const refreshGit = (ctx: ExtensionContext, force = false): void => {
+		if (enabled && chromeActive && !displaced && ctx.hasUI && ctx.mode === "tui") {
+			void gitStatus?.request(ctx.cwd, { force });
+		}
+	};
+	const stopGit = (): void => {
+		gitStatus?.reset();
+		gitReader?.cancel();
+	};
 	// Both presentation toggles are read once, like polish: /reload applies a change.
 	const activityTracker = activityEnabled() ? createActivityTracker() : undefined; // names a long-running tool in the status row
 	// The same slot's run clock ("Working… 45s"), under the same toggle. Like the
@@ -535,6 +554,9 @@ export default function pi1337(pi: ExtensionAPI) {
 		});
 	};
 
+	// If another extension owns the footer, the framed editor is the remaining
+	// render signal. Keep the check to live state comparisons here; theme-file
+	// reads and terminal/widget changes stay in the queued refresh above.
 	// Labels from the cached sums only: never a session walk, so it is safe on any path.
 	const recomputeCost = (): void => {
 		cachedTotal = costTotal([], cachedEntriesCost) + parsePersonaCost(cachedPersonaCost);
@@ -556,6 +578,20 @@ export default function pi1337(pi: ExtensionAPI) {
 			costRenderQueued = false;
 			if (enabled && chromeActive) requestRender();
 		});
+	};
+
+	const observeExtensionRender = (ctx: ExtensionContext, data?: ReadonlyFooterDataProvider): void => {
+		if (ctx.ui.theme.sourcePath !== themeConfigSource) scheduleThemeConfigRefresh(ctx);
+		if (titleOn && (desiredTitleLabel() !== titleLabel || desiredTitleBackground() !== titleBackground)) scheduleTitleRefresh(ctx);
+		if (data) syncPersonaCost(data);
+	};
+
+	// If another extension owns the footer, the framed editor is the remaining
+	// render signal. Keep the check to live state comparisons here; theme-file
+	// reads and terminal/widget changes stay in the queued refresh above.
+	const observeUnownedFrame = (ctx: ExtensionContext): void => {
+		if (!enabled || !chromeActive || ownedFooterGeneration !== undefined) return;
+		observeExtensionRender(ctx, footerData);
 	};
 
 	const refreshSessionStats = (ctx: ExtensionContext): void => {
@@ -622,6 +658,7 @@ export default function pi1337(pi: ExtensionAPI) {
 	// the run. Prompts pause animation without losing the underlying activity;
 	// manual compaction can also be active while there is no agent run at all.
 	const syncActivity = (ctx: ExtensionContext, phaseChange = false): void => {
+		scheduleDisplacementCheck(ctx);
 		updateTitle(ctx, phaseChange); // off or toggled off, this settles on Pi's own title
 		if (!enabled || !chromeActive) return;
 		working = (runActive || compacting) && !waitingForUser;
@@ -705,7 +742,7 @@ export default function pi1337(pi: ExtensionAPI) {
 		displacementGeneration++;
 	};
 
-	const scheduleDisplacementCheck = (ctx: ExtensionContext): void => {
+	function scheduleDisplacementCheck(ctx: ExtensionContext): void {
 		if (displacementQueued) return;
 		displacementQueued = true;
 		const generation = ++displacementGeneration;
@@ -716,15 +753,19 @@ export default function pi1337(pi: ExtensionAPI) {
 			if (!enabled || !chromeActive || !editorDisplaced(ctx)) return;
 			displaced = true;
 			stopSpinner();
+			stopGit();
+			header?.clear();
 			try {
-				ctx.ui.setFooter(undefined);
+				if (ownedFooterGeneration !== undefined) ctx.ui.setFooter(undefined);
 				ctx.ui.setWorkingVisible(true);
 			} catch {
 				/* cosmetic */
 			}
+			branchUnsub?.();
+			branchUnsub = undefined;
 			requestRender();
 		});
-	};
+	}
 
 	function apply(ctx: ExtensionContext): void {
 		if (!ctx.hasUI || ctx.mode !== "tui") return;
@@ -739,27 +780,44 @@ export default function pi1337(pi: ExtensionAPI) {
 		refreshQuota(ctx); // recorded while toggled off too: the row opens on current figures
 		ctx.ui.setWorkingVisible(false); // working moves into the frame's spinner
 		ctx.ui.setHiddenThinkingLabel(hiddenThinkingLabel());
+		header?.install(ctx);
 
 		// Empty footer — the editor frame carries the status. The factory also
 		// captures `footerData` so the editor can read the persona status from it.
+		const thisFooterGeneration = ++footerGeneration;
 		ctx.ui.setFooter((tui, _theme, data) => {
+			ownedFooterGeneration = thisFooterGeneration;
 			footerData = data;
 			activeTui = tui;
 			paintBackground(); // tui is now bound; tint the window if enabled by env or theme
 			// The footer re-renders on every UI pass — including a live /settings theme
 			// switch, which fires no event — detect it here, then apply it after render.
 			const renderFooter = () => {
-				if (ctx.ui.theme.sourcePath !== themeConfigSource) scheduleThemeConfigRefresh(ctx);
-				if (titleOn && (desiredTitleLabel() !== titleLabel || desiredTitleBackground() !== titleBackground)) scheduleTitleRefresh(ctx);
+				observeExtensionRender(ctx, data);
 				// Another extension's editor over ours has no event either; acted on after this render.
 				if (editorDisplaced(ctx)) scheduleDisplacementCheck(ctx);
-				syncPersonaCost(data);
 				return [] as string[];
 			};
 			// Branch switches happen outside any agent activity; without this the
 			// status row would show the old branch until the next unrelated render.
-			branchUnsub ??= data.onBranchChange(() => requestRender());
-			return { invalidate() {}, render: renderFooter };
+			branchUnsub?.();
+			branchUnsub = data.onBranchChange(() => {
+				refreshGit(ctx, true);
+				requestRender();
+			});
+			return {
+				invalidate() {},
+				render: renderFooter,
+				dispose() {
+					if (ownedFooterGeneration === thisFooterGeneration) {
+						ownedFooterGeneration = undefined;
+						// Another extension may replace both chrome slots synchronously.
+						// Its footer replacement is the last public signal we get before
+						// our render hook is gone, so check editor ownership next turn.
+						if (chromeActive) scheduleDisplacementCheck(ctx);
+					}
+				},
+			};
 		});
 
 		// Whatever holds the slot now comes back on toggle-off, unless it is ours
@@ -772,6 +830,9 @@ export default function pi1337(pi: ExtensionAPI) {
 				ctx,
 				getPersona: () => footerData?.getExtensionStatuses().get(PERSONA_STATUS_KEY) || undefined,
 				getGitBranch: () => footerData?.getGitBranch(),
+				getGitStatus: () => gitStatus?.get(ctx.cwd),
+				statusStyle: rowStyle,
+				draftTokens,
 				getSessionName: () => cachedSessionName,
 				getContextUsage: () => cachedContextUsage,
 				getCost: () => cachedCost,
@@ -790,6 +851,7 @@ export default function pi1337(pi: ExtensionAPI) {
 				spinnerColor: () => (themeConfig.spinner ?? DEFAULT_SPINNER).color,
 				spinnerHeight: () => (themeConfig.spinner ?? DEFAULT_SPINNER).height,
 				spinnerColumns: () => (themeConfig.spinner ?? DEFAULT_SPINNER).columns,
+				onFrameRender: () => observeUnownedFrame(ctx),
 				bindTui: (tui) => {
 					activeTui = tui;
 					paintBackground(); // editor may bind the tui before the footer factory runs
@@ -804,6 +866,7 @@ export default function pi1337(pi: ExtensionAPI) {
 		ctx.ui.setEditorComponent(ourEditorFactory);
 
 		chromeActive = true;
+		refreshGit(ctx, true);
 		startOutOfBandRedrawGuard();
 		paintBackground(); // covers a re-enable where the footer factory already ran (activeTui bound)
 		syncActivity(ctx); // restore the current run/prompt/compaction state on toggle-on
@@ -815,6 +878,8 @@ export default function pi1337(pi: ExtensionAPI) {
 	}
 
 	function clear(ctx: ExtensionContext, shutdown = false): void {
+		stopGit();
+		header?.clear();
 		stopOutOfBandRedrawGuard();
 		cancelThemeConfigRefresh();
 		cancelDisplacementCheck();
@@ -849,7 +914,7 @@ export default function pi1337(pi: ExtensionAPI) {
 				}
 				if (!restored) ctx.ui.setEditorComponent(undefined);
 			}
-			ctx.ui.setFooter(undefined);
+			if (ownedFooterGeneration !== undefined) ctx.ui.setFooter(undefined);
 			ctx.ui.setWorkingVisible(true);
 			ctx.ui.setHiddenThinkingLabel();
 			// Restore original tool callbacks/shells before dropping the TUI handle.
@@ -881,6 +946,7 @@ export default function pi1337(pi: ExtensionAPI) {
 	}
 
 	pi.on("session_start", (_event, ctx) => {
+		stopGit();
 		runActive = !ctx.isIdle();
 		waitingForUser = false;
 		compacting = false;
@@ -965,6 +1031,7 @@ export default function pi1337(pi: ExtensionAPI) {
 	});
 
 	pi.on("agent_settled", (event, ctx) => {
+		refreshGit(ctx, true);
 		runActive = false;
 		compacting = false;
 		activityTracker?.clear();
@@ -1104,10 +1171,12 @@ export default function pi1337(pi: ExtensionAPI) {
 		}
 	});
 
-	pi.on("tool_execution_end", (event) => {
+	pi.on("tool_execution_end", (event, ctx) => {
 		// Nested calls count too, and only live: their results are not persisted.
 		runCollector?.toolEnd(event.toolCallId, event.toolName, event.result, event.isError, !!event.parentToolCallId);
 		if (!enabled) return;
+		// Read/search tools cannot change the worktree; custom tools may do so.
+		if (!["read", "grep", "find", "ls"].includes(event.toolName)) refreshGit(ctx);
 		if (event.isError) turnErrored = true; // remembered until agent_settled shows the error frame
 		// The fold registry is settled by the row itself, once it shows the result.
 		if (!event.parentToolCallId) activityTracker?.onEnd(event.toolCallId);

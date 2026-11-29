@@ -140,6 +140,24 @@ test("bundled sidecars retain tint without shipping avatars or image assets", ()
 	assert.deepEqual(bundledPngs, [], "bundled themes must contain no PNG assets");
 });
 
+test("bundled spinner colors remain readable on the terminal and any tinted palette background", () => {
+	for (const [file, theme] of themes) {
+		const sidecar = JSON.parse(readFileSync(join(themesDir, file.replace(/\.json$/, ".pi1337")), "utf8")) as {
+			background?: string;
+			spinner?: { color?: unknown };
+		};
+		const spinnerColor = typeof sidecar.spinner?.color === "string"
+			? sidecar.spinner.color
+			: resolveColor(theme, "accent");
+		const backgrounds = ["#1e1e1e"];
+		if (sidecar.background === "on") backgrounds.push(resolveColor(theme, "void"));
+		for (const background of backgrounds) {
+			const ratio = contrastRatio(spinnerColor, background);
+			assert.ok(ratio >= 4.5, `${file}: spinner on ${background} is only ${ratio.toFixed(2)}:1 (<4.5)`);
+		}
+	}
+});
+
 for (const [file, theme] of themes) {
 	test(`${file} defines all 51 required tokens and no unknown ones`, () => {
 		for (const token of REQUIRED) assert.ok(token in theme.colors, `${file} missing token: ${token}`);
