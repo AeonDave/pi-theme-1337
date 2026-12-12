@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-12
+
 - Add Cosmic Dark (`1337-cosmic-dark`), a darker companion to Cosmos with a blue-black terminal tint, rose and cyan syntax and a pulsing gold star.
 - Cover all 56 Pi color roles across the bundled palettes. Highlight the current search result, make the fullscreen scrollbar easier to track and distinguish `max` from `xhigh`. Improve Markdown, selection and syntax contrast on 256-color terminals.
 - Keep filenames and read ranges visible when long paths overflow. Preserve the final autocomplete suggestion in narrow editors.

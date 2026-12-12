@@ -1,6 +1,6 @@
 {
   "name": "@aeondave/pi-theme-1337",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": false,
   "type": "module",
   "description": "Fourteen vivid themes for Pi with a framed editor, compact tool views, theme-aware diffs, and configurable text spinners.",
@@ -64,7 +64,7 @@
     "access": "public"
   },
   "pi": {
-    "image": "https://raw.githubusercontent.com/AeonDave/pi-theme-1337/v0.6.0/assets/banner.png",
+    "image": "https://raw.githubusercontent.com/AeonDave/pi-theme-1337/v0.7.0/assets/banner.png",
     "extensions": [
       "./src/index.ts"
     ],
