@@ -58,6 +58,19 @@ test("one-line headers use cwd, duration and bounded safe human labels", () => {
 	assert.ok(call("bash", { command: "x".repeat(1_000_000) }).render(120)[0].length < 500);
 });
 
+test("narrow file headings preserve the action, filename and read range after hints yield", () => {
+	const path = "C:\\work\\projects\\shared components\\navigation\\表示.ts";
+	const read = call("read", { path, offset: 110, limit: 22 }, { cwd: "C:\\work", durationMs: 2000 });
+	assert.match(plain(read, 34), /^ ● Read ….*\/表示\.ts:110-131$/);
+	assert.equal(plain(read, 100), " ● Read projects/shared components/navigation/表示.ts:110-131 · 2.0s (ctrl+o expand)");
+	for (const [tool, verb] of [["edit", "Update"], ["write", "Write"], ["ls", "List"]] as const) {
+		const row = call(tool, { path });
+		const title = plain(row, 32);
+		assert.ok(title.startsWith(` ● ${verb} …`) && title.endsWith("/表示.ts"), title);
+		for (let width = 1; width <= 64; width++) assert.ok(visibleWidth(plain(row, width)) <= width);
+	}
+});
+
 test("dot states distinguish waiting, running, success, error, and historical completion", () => {
 	for (const [patch, token] of [
 		[{ isPartial: true, executionStarted: false }, "dim"],
@@ -118,9 +131,28 @@ test("image-only results identify attachment counts independently of host image 
 		const ctx = context({ expanded, showImages });
 		const component = createToolView("read", () => "expand").renderResult!(res, { expanded, isPartial: false }, theme, ctx);
 		assert.match(plain(component), new RegExp(`${count} image attachment${count === 1 ? "" : "s"}`));
-		assert.doesNotMatch(plain(component), /No text output|SECRET-IMAGE-PAYLOAD/);
+		assert.doesNotMatch(plain(component), /No text output|SECRET-IMAGE-PAYLOAD|display handled by host/);
 		assert.doesNotMatch(component.render(120).join(""), /\x1b_G|1337;File/);
 		for (let width = 0; width <= 120; width++) for (const row of component.render(width)) assert.ok(visibleWidth(row) <= width);
+	}
+});
+
+test("read keeps Pi's sanitized model vision warning in both views", () => {
+	const content = [
+		{ type: "text" as const, text: "Read image file [image/png]" },
+		{ type: "image" as const, data: "SECRET-IMAGE-PAYLOAD", mimeType: "image/png" },
+	];
+	const details = { imageUnsupportedByModel: "text-model\x1b]52;c;evil\x07\u202e" };
+	for (const expanded of [false, true]) {
+		const ctx = context({ expanded });
+		const options = { expanded, isPartial: false };
+		const render = (name: string, result: Result) => plain(createToolView(name, () => "expand").renderResult!(result, options, theme, ctx));
+		const warning = /text-model[^\n]*does not support images/g;
+		const image = render("read", { content, details });
+		assert.equal([...image.matchAll(warning)].length, 1);
+		assert.doesNotMatch(image, /evil|\u202e|SECRET-IMAGE-PAYLOAD/);
+		assert.doesNotMatch(render("read", result("plain text", details)), /does not support images/);
+		assert.doesNotMatch(render("bash", { content, details }), /does not support images/);
 	}
 });
 
@@ -504,7 +536,7 @@ test("header metadata yields in whole rungs — hint first, then the duration �
 		else if (text.includes("·")) assert.equal(text, timed, `the duration is whole or absent at ${width}`);
 		else assert.ok(!row?.includes("\x1b[38;5;20m"), `no clipped (dim) meta at ${width}`);
 	}
-	assert.equal(plain(component, 40), " ● Read src/components/a-rather-long-f…");
+	assert.equal(plain(component, 40), " ● Read …/a-rather-long-file-name.ts");
 	assert.equal(plain(component, 52), title, "title alone fits");
 	assert.equal(plain(component, 58), timed, "a slow call keeps its time after the boilerplate hint has gone");
 });

@@ -149,24 +149,16 @@ export function resolveSegment(candidates: RowCandidate[], avail: number): strin
 	return truncateToWidth(`${last.pre ?? ""}${last.flex ?? ""}${last.post ?? ""}`, avail);
 }
 
-/** True when a line is one of Pi's horizontal rules (so we can drop/locate it). */
+// Pi centers the label with as little as one rule cell on each side.
+// Below that width it clips "─── ↓ N more " to a prefix followed by "...".
+function isScrollRule(plain: string): boolean {
+	return /^[─═]+ [↑↓] \d+ more(?: [─═]+)?$/.test(plain) || /^─── [↑↓](?: \d* ?)?\.{3}$/.test(plain);
+}
+
+/** Match only column-zero borders. Indented suggestions may themselves be all rules. */
 export function isRuleLine(line: string): boolean {
 	const plain = stripAnsi(line);
-	// Pi's border starts at column zero. Editor content and autocomplete are
-	// indented (including unselected suggestions whose labels are all dashes).
-	if (!/^[─═]/.test(plain)) return false;
-	// At editor widths 4–5, Pi clips "─── ↓ N more" to one/two rule
-	// glyphs plus a three-dot ellipsis. Recognize that exact terminal shape
-	// before applying the ordinary minimum-rule-length heuristic.
-	if (/^[─═]+\.{3}$/.test(plain.trim())) return true;
-	const dashes = (plain.match(/[─═]/g) ?? []).length;
-	if (dashes < 3) return false;
-	const residue = plain.replace(/[─═↑↓\s\d]|more/g, "");
-	if (residue.length !== 0) return false;
-	// The editor's "↑/↓ N more" scroll indicator is a degraded rule with few dashes;
-	// recognize it explicitly so lastRuleIndex finds it instead of an autocomplete row.
-	if (/[↑↓]/.test(plain) && /more/.test(plain)) return true;
-	return dashes >= Math.floor(visibleWidth(line) * 0.4);
+	return /^[─═]{3,}$/.test(plain) || /^[─═]{1,3} ?\.{3}$/.test(plain) || isScrollRule(plain);
 }
 
 /** Index of the last rule line (the editor's bottom border); anything after is autocomplete. */
@@ -186,7 +178,7 @@ export function lastRuleIndex(lines: string[]): number {
 export function scrollMarker(rule: string | undefined, glyph: "↑" | "↓"): string {
 	if (!rule) return "";
 	const plain = stripAnsi(rule);
-	return plain.includes(glyph) && plain.includes("more") ? glyph : "";
+	return plain.includes(glyph) && isScrollRule(plain) ? glyph : "";
 }
 
 /**

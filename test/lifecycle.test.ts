@@ -25,8 +25,6 @@ test("shutdown restores terminal tint and all chrome after a real apply", async 
 		registerEntryRenderer() {},
 		appendEntry() {},
 	} as unknown as ExtensionAPI;
-	pi1337(api);
-
 	const terminalWrites: string[] = [];
 	const calls: string[] = [];
 	let widgetCalls = 0;
@@ -78,21 +76,26 @@ test("shutdown restores terminal tint and all chrome after a real apply", async 
 
 	const previousBg = process.env.PI_1337_BG;
 	const previousTheme = process.env.PI_1337_THEME;
-	process.env.PI_1337_BG = "on";
+	const previousStateDir = process.env.PI_1337_STATE_DIR;
+	const stateDir = mkdtempSync(join(tmpdir(), "pi-1337-tint-"));
+	process.env.PI_1337_STATE_DIR = stateDir;
+	delete process.env.PI_1337_BG;
 	process.env.PI_1337_THEME = "off";
 	try {
+		pi1337(api);
 		await handlers.get("session_start")?.({ type: "session_start" }, ctx);
 		assert.ok(terminalWrites.includes(osc11Set("#0c0304")), "apply paints the configured terminal background");
 
 		const writesBeforeSwitch = terminalWrites.length;
 		const widgetsBeforeSwitch = widgetCalls;
-		theme.sourcePath = join(import.meta.dirname, "..", "themes", "1337-fallout.json");
+		theme.name = "1337-cosmic-dark";
+		theme.sourcePath = join(import.meta.dirname, "..", "themes", `${theme.name}.json`);
 		footerComponent?.render(80);
 		footerComponent?.render(80);
 		assert.equal(terminalWrites.length, writesBeforeSwitch, "footer render performs no terminal mutation");
 		assert.equal(widgetCalls, widgetsBeforeSwitch, "footer render performs no widget mutation");
 		await Promise.resolve();
-		assert.equal(terminalWrites.length, writesBeforeSwitch + 2, "one deferred switch resets and repaints the tint");
+		assert.deepEqual(terminalWrites.slice(writesBeforeSwitch), [OSC11_RESET, osc11Set("#02030a")], "one deferred switch applies the sidecar tint");
 		assert.equal(widgetCalls, widgetsBeforeSwitch, "bundled palette switches do not install an avatar widget");
 
 		await handlers.get("session_shutdown")?.({ type: "session_shutdown" }, ctx);
@@ -107,6 +110,9 @@ test("shutdown restores terminal tint and all chrome after a real apply", async 
 		else process.env.PI_1337_BG = previousBg;
 		if (previousTheme === undefined) delete process.env.PI_1337_THEME;
 		else process.env.PI_1337_THEME = previousTheme;
+		if (previousStateDir === undefined) delete process.env.PI_1337_STATE_DIR;
+		else process.env.PI_1337_STATE_DIR = previousStateDir;
+		rmSync(stateDir, { recursive: true, force: true });
 	}
 });
 

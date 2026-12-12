@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { visibleWidth as hostVisibleWidth, truncateToWidth } from "@earendil-works/pi-tui";
 import { DEFAULT_SPINNER, parseSpinner, spinnerFrame } from "../src/spinner.ts";
 import { useTerminalMetrics } from "../src/width.ts";
+import { BUNDLED_THEMES } from "../src/config.ts";
 
 test("default spinner and valid themed profiles retain fixed host-measured geometry", () => {
 	useTerminalMetrics({ visibleWidth: hostVisibleWidth, truncateToWidth });
@@ -20,7 +21,7 @@ test("default spinner and valid themed profiles retain fixed host-measured geome
 			assert.equal(profile.columns, Array.isArray(input.frames[0]) ? 3 : 1);
 			assert.ok(profile.frames.every((frame) => hostVisibleWidth(frame) === profile.columns));
 		}
-		for (const theme of ["1337", "1337-amber", "1337-ice", "1337-cyber", "1337-cyberpunk-2077", "1337-cyberpunk-2077-edgerunner", "1337-neon", "1337-cosmos", "1337-poison", "1337-magma", "1337-fallout", "1337-skynet", "1337-skynet-dark"]) {
+		for (const theme of BUNDLED_THEMES) {
 			const sidecar = JSON.parse(readFileSync(new URL(`../themes/${theme}.pi1337`, import.meta.url), "utf8"));
 			const profile = parseSpinner(sidecar.spinner);
 			assert.ok(profile, `${theme}: bundled spinner profile parses`);

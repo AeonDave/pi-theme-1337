@@ -14,10 +14,10 @@ import { shortCwd, type ContextUsageLike } from "../src/format.ts";
 import { nextQuota, nextQuotaMessage, quotaView, QUOTA_STALE_MS, type QuotaView } from "../src/quota.ts";
 import type { GitStatus } from "../src/git-status.ts";
 import type { Activity } from "../src/tool-activity.ts";
+import { BUNDLED_THEMES } from "../src/config.ts";
 
 const identity = (text: string) => text;
 
-const PALETTES = ["1337", "1337-amber", "1337-ice", "1337-cyber", "1337-cyberpunk-2077", "1337-cyberpunk-2077-edgerunner", "1337-neon", "1337-cosmos", "1337-poison", "1337-magma", "1337-fallout", "1337-skynet", "1337-skynet-dark"];
 const THINKING_TOKENS = { minimal: "thinkingMinimal", low: "thinkingLow", medium: "thinkingMedium", high: "thinkingHigh", xhigh: "thinkingXhigh", max: "thinkingMax" } as const;
 
 /** Use actual bundled palettes and the host's ANSI emitter, not marker strings. */
@@ -84,7 +84,6 @@ function statusFixture(options: FixtureOptions = {}) {
 		spinnerHeight: () => options.height ?? 1,
 		spinnerColumns: () => options.columns ?? (options.height === 2 ? 3 : 1),
 		bindTui() {},
-		bindEditor() {},
 		maxWidth: 180,
 		minMargin: 2,
 	})(
@@ -115,7 +114,7 @@ function rightStart(row: string, fixture: ReturnType<typeof statusFixture>): num
 test("status hierarchy uses active palette roles without adding columns or another row", () => {
 	const { editor, ui, status } = statusFixture();
 	let plain: string | undefined;
-	for (const name of PALETTES) {
+	for (const name of BUNDLED_THEMES) {
 		ui.theme = statusTheme(name);
 		const row = status();
 		for (const [role, label] of [
@@ -150,7 +149,7 @@ test("segmented style stays unfilled and uses the same semantic row with palette
 	assert.match(plain, / \/work\/repo › main › review/);
 	assert.match(plain, /136\.9k\/1M › 13% › ~\$48\.89 \+\$1\.24 › Elite/);
 	assert.ok(!/[\uE000-\uF8FF]/u.test(plain), "no private-use glyphs");
-	for (const name of PALETTES) {
+	for (const name of BUNDLED_THEMES) {
 		segmented.ui.theme = statusTheme(name);
 		const themed = segmented.status(200);
 		assert.equal(stripAnsi(themed), plain, `${name}: palette switches preserve status geometry and content`);
@@ -300,6 +299,31 @@ test("a single asynchronous Tab completion updates the drawn input and draft est
 	const visible = stripAnsi(editor.render(200).join("\n"));
 	assert.match(visible, /selected\.txt/);
 	assert.match(visible, /~303 tok/);
+});
+
+test("narrow Pi scroll borders leave both autocomplete suggestions below the frame", async () => {
+	const { editor } = statusFixture();
+	editor.setAutocompleteProvider({
+		getSuggestions: async () => ({ prefix: "a", items: ["alpha", "beta"].map(value => ({ value, label: value })) }),
+		applyCompletion: () => { throw new Error("opening the menu must not select an item"); },
+	});
+	// Twelve visible lines, three below. Include user text resembling a clipped border.
+	editor.setText("a\n─...\n" + "a\n".repeat(12) + "b");
+	editor.render(64);
+	for (let i = 0; i < 14; i++) editor.handleInput("\x1b[A");
+	editor.handleInput("\t");
+	await new Promise<void>(done => setImmediate(done));
+	assert.equal(editor.isShowingAutocomplete(), true);
+	for (let width = 15; width <= 21; width++) {
+		const rows = editor.render(width).map(stripAnsi);
+		assert.equal(rows.length, 16, `@${width}: two borders, twelve input lines, two options`);
+		assert.match(rows[2], /─\.\.\./);
+		if (width >= 16) assert.match(rows[12], /↓/, "keep the scroll marker once Pi draws the arrow");
+		assert.match(rows[13], /╰─+╯/);
+		assert.match(rows[14], /→ a/);
+		assert.match(rows[15], width >= 18 ? /beta/ : /b/);
+		assert.ok(rows.every(row => visibleWidth(row) <= width));
+	}
 });
 
 test("draft meter hides short expanded text and waits while the workspace has active work", () => {
@@ -616,7 +640,7 @@ test("the owner's row keeps the gauge longest: the delta goes, then the denomina
 test("the model identity sits in the top border in the palette's roles, each level in its own thinking token", () => {
 	const { ui, state, top } = statusFixture({ reasoning: true });
 	let distinctFromMuted = 0;
-	for (const name of PALETTES) {
+	for (const name of BUNDLED_THEMES) {
 		ui.theme = statusTheme(name);
 		const t = ui.theme;
 		const model = t.fg("accent", "gpt-6.1-sol");
@@ -754,7 +778,6 @@ test("waiting marker is static, uses the spinner gutter, and never rescans the s
 			return "⠹";
 		},
 		bindTui() {},
-		bindEditor() {},
 		maxWidth: 100,
 		minMargin: 2,
 	})(tui, editorTheme, { matches: () => false } as unknown as KeybindingsManager);
@@ -798,7 +821,6 @@ test("status keeps the repository basename ahead of provider detail at narrow an
 		isWorking: () => false,
 		spinnerFrame: () => "",
 		bindTui() {},
-		bindEditor() {},
 		maxWidth: 100,
 		minMargin: 2,
 	})(tui, editorTheme, { matches: () => false } as unknown as KeybindingsManager);
@@ -841,7 +863,6 @@ test("steady-state spinner renders reuse the base editor layout", () => {
 		isWorking: () => true,
 		spinnerFrame: () => "⠹",
 		bindTui() {},
-		bindEditor() {},
 		maxWidth: 100,
 		minMargin: 2,
 	})(tui, editorTheme, { matches: () => false } as unknown as KeybindingsManager);
@@ -922,7 +943,7 @@ test("real Pi ruler and editor preserve three-cell Skynet geometry and mouse vie
 	const editor = makeFramedEditorFactory({
 		ctx, getPersona: () => undefined, getSessionName: () => undefined,
 		getContextUsage: () => undefined, getCost: () => "", isWorking: () => true,
-		spinnerFrame: () => " ▲ ", spinnerRows: () => [" ▲ ", "△ △"], spinnerHeight: () => 2, spinnerColumns: () => 3, bindTui() {}, bindEditor() {}, maxWidth: 180, minMargin: 2,
+		spinnerFrame: () => " ▲ ", spinnerRows: () => [" ▲ ", "△ △"], spinnerHeight: () => 2, spinnerColumns: () => 3, bindTui() {}, maxWidth: 180, minMargin: 2,
 	})(tui, theme, { matches: () => false } as unknown as KeybindingsManager);
 	editor.setText("Skynet spinner alignment with wrapped input: 界🙂 and enough text to wrap across narrow viewports");
 	const hostMouse = CustomEditor.prototype as unknown as { handleMouse?: (event: TuiMouseEvent) => TuiMouseEventResult | undefined };
@@ -957,7 +978,7 @@ test("three-cell Skynet autocomplete preserves host row and mouse geometry", asy
 		getPersona: () => undefined, getSessionName: () => "hidden while menu open",
 		getContextUsage: () => undefined, getCost: () => "", isWorking: () => true,
 		spinnerFrame: () => " ▲ ", spinnerRows: () => [" ▲ ", "△ △"], spinnerHeight: () => 2, spinnerColumns: () => 3,
-		bindTui() {}, bindEditor() {}, maxWidth: 180, minMargin: 2,
+		bindTui() {}, maxWidth: 180, minMargin: 2,
 	})(tui, theme, { matches: () => false } as unknown as KeybindingsManager);
 	editor.setAutocompleteProvider({
 		triggerCharacters: ["@"],
@@ -1017,7 +1038,6 @@ test("framed autocomplete rows map to the base editor's expected rows", () => {
 		isWorking: () => false,
 		spinnerFrame: () => "",
 		bindTui() {},
-		bindEditor() {},
 		maxWidth: 100,
 		minMargin: 2,
 	})(stubTui, stubTheme, { matches: () => false } as unknown as KeybindingsManager);
@@ -1466,6 +1486,46 @@ test("the prompt sigil is $ in bash mode: bashMode when the output reaches the m
 	assert.notEqual(theme.fg("dim", "$"), theme.fg("bashMode", "$"), "the palette tells the two apart");
 	// No label joins the sigil: the row is the input and its gutters, nothing else.
 	assert.match(stripAnsi(sigilRow("!!ls")), /│ \$ !!ls +│$/);
+});
+
+test("the sigil follows Pi's submitted text when a folded paste supplies either bash prefix", () => {
+	for (const [typed, pasted, role] of [
+		["", " \n  !echo ", "bashMode"],
+		[" \n ", "  !!echo ", "dim"],
+		["!", "!echo ", "dim"],
+		["!", " !echo ", "bashMode"],
+		["", "explain !echo ", "accent"],
+	] as const) {
+		const { editor, ui } = statusFixture({ working: true });
+		const body = pasted + "x".repeat(10_000);
+		editor.setText(typed);
+		editor.handleInput(`\x1b[200~${body}\x1b[201~`);
+		assert.match(editor.getText(), /\[paste #1 /);
+		const sigil = ui.theme.fg(role, role === "accent" ? "›" : "$");
+		assert.ok(editor.render(120)[1].includes(` ${sigil}`), JSON.stringify({ typed, pasted }));
+		let submitted = "";
+		editor.onSubmit = text => { submitted = text; };
+		editor.handleInput("\r");
+		assert.equal(submitted, (typed + body).trim());
+		assert.ok(editor.render(120)[1].includes(` ${ui.theme.fg("accent", "›")}`), "submit clears the sigil");
+	}
+});
+
+test("the prompt sigil reuses the draft meter's expansion and never rereads a draft on spinner ticks", t => {
+	for (const working of [false, true]) {
+		const { editor } = statusFixture({ draftTokens: true, working });
+		editor.setText("");
+		editor.handleInput(`\x1b[200~!!echo ${"x".repeat(100_000)}\x1b[201~`);
+		const expanded = t.mock.method(editor, "getExpandedText");
+		const raw = t.mock.method(editor, "getText");
+		const rows = editor.render(120);
+		assert.equal(expanded.mock.callCount(), 1);
+		if (!working) assert.match(stripAnsi(rows.at(-2)!), /~[\d.]+k tok/);
+		const reads = raw.mock.callCount();
+		for (let i = 0; i < 10; i++) editor.render(120);
+		assert.equal(expanded.mock.callCount(), 1);
+		assert.equal(raw.mock.callCount(), reads);
+	}
 });
 
 // ---- quota -----------------------------------------------------------------

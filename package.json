@@ -3,7 +3,7 @@
   "version": "0.6.0",
   "private": false,
   "type": "module",
-  "description": "Thirteen vivid themes for Pi with a framed editor, compact tool views, theme-aware diffs, and configurable text spinners.",
+  "description": "Fourteen vivid themes for Pi with a framed editor, compact tool views, theme-aware diffs, and configurable text spinners.",
   "keywords": [
     "pi-package",
     "pi-extension",
@@ -45,9 +45,14 @@
     "@earendil-works/pi-coding-agent": "*",
     "@earendil-works/pi-tui": "*"
   },
+  "overrides": {
+    "@earendil-works/pi-coding-agent@1.10.0": {
+      "minimatch": "11.0.12"
+    }
+  },
   "devDependencies": {
-    "@earendil-works/pi-coding-agent": "1.7.0",
-    "@earendil-works/pi-tui": "1.7.0",
+    "@earendil-works/pi-coding-agent": "1.10.0",
+    "@earendil-works/pi-tui": "1.10.0",
     "@types/node": "^22.0.0",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"

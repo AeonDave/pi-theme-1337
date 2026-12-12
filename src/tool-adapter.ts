@@ -2,7 +2,7 @@ import type { ToolRenderers } from "@earendil-works/pi-coding-agent";
 import type { Box, Component, Container, Text } from "@earendil-works/pi-tui";
 import { sanitizeArtLine, sanitizeInlineText } from "./format.ts";
 import type { GroupControl, GroupDecision } from "./tool-groups.ts";
-import { createRunSummaryView, flatInnerWidth, flatRow, resultRole, statusRole, type FlatRow } from "./tool-view.ts";
+import { createRunSummaryView, flatInnerWidth, flatRow, readImageWarning, resultRole, statusRole, view, type FlatRow } from "./tool-view.ts";
 import { clipTextRows, isImageProtocolLine, visibleWidth } from "./width.ts";
 
 export interface ToolAdapterDependencies {
@@ -12,6 +12,8 @@ export interface ToolAdapterDependencies {
 	toolName: string;
 	expandHint?: () => string;
 	imagesSupported?: () => boolean;
+	/** Keep the downstream preview alongside the polished read caption. */
+	preferBaselineImageResult?: boolean;
 	/**
 	 * Folded exploration runs (presentation of the transcript itself). Only the
 	 * polished lane's call slot consults it: the baseline lane always renders the host rows.
@@ -111,7 +113,7 @@ function clipOnce(slot: Slot, lines: readonly string[], width: number): readonly
  * Both lanes receive every host callback, even when hidden: native renderers may
  * need their final callback to stop a partial-result timer. Each lane has its own
  * state and lastComponent slots, owned solely by the host's per-row state. No
- * execution data is changed and images remain entirely ToolExecutionComponent's.
+ * execution data is changed and ToolExecutionComponent still owns native images.
  *
  * Call with next() as baseline. Wiring must gate isActive on hasUI + mode=tui,
  * and invalidate the TUI before requestRender(true) on either toggle. Exports
@@ -170,7 +172,7 @@ function createAdapter(
 	dependencies: ToolAdapterDependencies,
 	stateKey: symbol,
 ): ToolRenderers {
-	const { Box, Container, Text } = dependencies;
+	const { Box, Container, Text, preferBaselineImageResult } = dependencies;
 	const groups = polished ? dependencies.groups : undefined;
 
 	function fallbackCall(args: unknown, theme: Theme): Component {
@@ -349,7 +351,7 @@ function createAdapter(
 				invalidate() {
 					resetSlots();
 					for (const lane of lanes) {
-						lane.result?.invalidate();
+						lane.lastResult?.invalidate();
 						lane.resultFallback = undefined;
 						lane.resultFallbackKey = undefined;
 					}
@@ -378,7 +380,7 @@ function createAdapter(
 					resetSlots();
 					for (const lane of lanes) {
 						lane.call?.invalidate();
-						lane.result?.invalidate();
+						lane.lastResult?.invalidate();
 						lane.callFallback?.invalidate();
 						lane.callFallback = undefined;
 						lane.resultFallback = undefined;
@@ -465,23 +467,51 @@ function createAdapter(
 			row.context = context;
 			row.theme = theme;
 			row.resetResultConsumed();
+			const hasImages = !!(groups || !polished || preferBaselineImageResult) && result.content.some(block => block.type === "image");
+			const decorate = preferBaselineImageResult && hasImages && context.showImages &&
+				!options.isPartial && !context.isPartial && !context.isError && isActive();
+			// A decorator may forward to Pi's read renderer, which interpolates the
+			// model id verbatim. Own that warning once in the themed caption. Only
+			// split plain read details for display, never mutate the host result.
+			let preview = result;
+			if (decorate && result.details?.imageUnsupportedByModel) {
+				const proto = Object.getPrototypeOf(result.details);
+				if (proto === Object.prototype || proto === null) {
+					const { imageUnsupportedByModel: _model, ...details } = result.details;
+					preview = { ...result, details };
+				}
+			}
 			if (groups) {
 				// The host renders image payloads outside our shell: a call carrying one
 				// must never fold, or the images would orphan under an empty row.
-				if (result.content.some(block => block.type === "image")) groups.markImages(context.toolCallId);
+				if (hasImages) groups.markImages(context.toolCallId);
 				// This row now shows its final result, so it may fold or carry a tally.
 				if (!options.isPartial) groups.settle(context.toolCallId, context.isError);
 			}
 			// ...and for the same reason a third-party row carrying one keeps the host box.
-			if (!polished) row.setResultImages(result.content.some(block => block.type === "image"));
+			if (!polished) row.setResultImages(hasImages);
+			const [themed, downstream] = row.lanes;
 			for (const lane of row.lanes) {
 				lane.resultValue = result;
 				lane.resultFallback = undefined;
 				lane.resultFallbackKey = undefined;
 				try {
-					lane.lastResult = lane.renderers.renderResult?.(result, options, theme, { ...context, state: lane.state, lastComponent: lane.lastResult });
+					const input = lane === downstream ? preview : result;
+					lane.lastResult = lane.renderers.renderResult?.(input, options, theme, { ...context, state: lane.state, lastComponent: lane.lastResult });
 				} catch { lane.lastResult = undefined; }
 				lane.result = lane.lastResult;
+			}
+			if (decorate && themed?.result && downstream?.result) {
+				// The decorator supplies expanded notes. Keep the two original
+				// components in their own lastComponent slots for the next update.
+				const body = new Container();
+				if (!options.expanded) body.addChild(themed.result);
+				else {
+					const warning = readImageWarning(result.details);
+					if (warning) body.addChild(view(theme, context, () => [warning]));
+				}
+				body.addChild(downstream.result);
+				themed.result = body;
 			}
 			// TUI consumes both slots through the call component's one native Box; HTML
 			// export renders call and result independently, so expose a result-only shell too.

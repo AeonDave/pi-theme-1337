@@ -2,32 +2,12 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-
-/** The 51 color tokens Pi's theme schema requires — none are optional. */
-const REQUIRED = [
-	// Core UI (11)
-	"accent", "border", "borderAccent", "borderMuted", "success", "error",
-	"warning", "muted", "dim", "text", "thinkingText",
-	// Backgrounds & content (11)
-	"selectedBg", "userMessageBg", "userMessageText", "customMessageBg",
-	"customMessageText", "customMessageLabel", "toolPendingBg", "toolSuccessBg",
-	"toolErrorBg", "toolTitle", "toolOutput",
-	// Markdown (10)
-	"mdHeading", "mdLink", "mdLinkUrl", "mdCode", "mdCodeBlock",
-	"mdCodeBlockBorder", "mdQuote", "mdQuoteBorder", "mdHr", "mdListBullet",
-	// Tool diffs (3)
-	"toolDiffAdded", "toolDiffRemoved", "toolDiffContext",
-	// Syntax (9)
-	"syntaxComment", "syntaxKeyword", "syntaxFunction", "syntaxVariable",
-	"syntaxString", "syntaxNumber", "syntaxType", "syntaxOperator", "syntaxPunctuation",
-	// Thinking borders (6)
-	"thinkingOff", "thinkingMinimal", "thinkingLow", "thinkingMedium", "thinkingHigh", "thinkingXhigh",
-	// Bash mode (1)
-	"bashMode",
-];
+import { colorToHex, indexedColor } from "@earendil-works/pi-tui";
+import { loadThemeFromPath, type ThemeBg, type ThemeColor } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
 
 interface Theme {
 	name: string;
+	export: { pageBg: string };
 	vars?: Record<string, string | number>;
 	colors: Record<string, string | number>;
 }
@@ -96,6 +76,7 @@ function hueDistance(a: number, b: number): number {
 test("the bundled palettes ship", () => {
 	assert.deepEqual(files.sort(), [
 		"1337-amber.json",
+		"1337-cosmic-dark.json",
 		"1337-cosmos.json",
 		"1337-cyber.json",
 		"1337-cyberpunk-2077-edgerunner.json",
@@ -120,18 +101,19 @@ test("each theme's name matches its filename and declares canonical dark metadat
 	}
 });
 
+const schemaPath = join(import.meta.dirname, "..", "node_modules", "@earendil-works", "pi-coding-agent", "schemas", "theme.schema.json");
+const schema = JSON.parse(readFileSync(schemaPath, "utf8")) as { additionalProperties: boolean; properties: { colors: { properties: Record<string, unknown> } } };
+const colorRoles = Object.keys(schema.properties.colors.properties).sort();
+
 test("all palettes satisfy the installed host's published top-level theme schema", () => {
-	const schemaPath = join(import.meta.dirname, "..", "node_modules", "@earendil-works", "pi-coding-agent", "schemas", "theme.schema.json");
-	const schema = JSON.parse(readFileSync(schemaPath, "utf8")) as { additionalProperties: boolean; properties: Record<string, unknown> };
 	assert.equal(schema.additionalProperties, false, "keep the test pinned to the published strict contract");
-	for (const [file] of themes) {
-		const theme = JSON.parse(readFileSync(join(themesDir, file), "utf8")) as Record<string, unknown>;
+	for (const [file, theme] of themes) {
 		assert.deepEqual(Object.keys(theme).filter((key) => !(key in schema.properties)), [], `${file}: unknown top-level fields`);
 	}
 });
 
 test("bundled sidecars retain tint without shipping avatars or image assets", () => {
-	for (const name of ["1337-cyberpunk-2077", "1337-cyberpunk-2077-edgerunner", "1337-fallout", "1337-skynet", "1337-skynet-dark"]) {
+	for (const name of ["1337-cosmic-dark", "1337-cyberpunk-2077", "1337-cyberpunk-2077-edgerunner", "1337-fallout", "1337-skynet", "1337-skynet-dark"]) {
 		const extra = JSON.parse(readFileSync(join(themesDir, `${name}.pi1337`), "utf8")) as { background?: string; avatar?: unknown };
 		assert.equal(extra.background, "on");
 		assert.equal(extra.avatar, undefined, `${name}: bundled themes stay image-free`);
@@ -150,7 +132,10 @@ test("bundled spinner colors remain readable on the terminal and any tinted pale
 			? sidecar.spinner.color
 			: resolveColor(theme, "accent");
 		const backgrounds = ["#1e1e1e"];
-		if (sidecar.background === "on") backgrounds.push(resolveColor(theme, "void"));
+		if (sidecar.background === "on") {
+			assert.equal(theme.export.pageBg, resolveColor(theme, "void"), `${file}: live terminal tint must match the palette`);
+			backgrounds.push(theme.export.pageBg);
+		}
 		for (const background of backgrounds) {
 			const ratio = contrastRatio(spinnerColor, background);
 			assert.ok(ratio >= 4.5, `${file}: spinner on ${background} is only ${ratio.toFixed(2)}:1 (<4.5)`);
@@ -159,10 +144,8 @@ test("bundled spinner colors remain readable on the terminal and any tinted pale
 });
 
 for (const [file, theme] of themes) {
-	test(`${file} defines all 51 required tokens and no unknown ones`, () => {
-		for (const token of REQUIRED) assert.ok(token in theme.colors, `${file} missing token: ${token}`);
-		const extra = Object.keys(theme.colors).filter((k) => !REQUIRED.includes(k));
-		assert.deepEqual(extra, [], `${file} unexpected tokens: ${extra.join(", ")}`);
+	test(`${file} covers every color role in the installed Pi schema`, () => {
+		assert.deepEqual(Object.keys(theme.colors).sort(), colorRoles);
 	});
 
 	test(`${file}: every color value is a hex/index literal or resolves through vars`, () => {
@@ -222,7 +205,7 @@ test("the default CRT palette and Poison retain distinct green families and acce
 	assert.ok(hueDistance(crtAccentHue, poisonAccentHue) >= 80, "default and Poison accents stay in separate hue families");
 });
 
-test("the twelve chromatic palettes stay vivid: broad RGB range and at least 60% HSL saturation", () => {
+test("chromatic palettes stay vivid: broad RGB range and at least 60% HSL saturation", () => {
 	for (const [file, theme] of themes) {
 		if (file === "1337-skynet.json") continue; // Skynet follows Termovision's white HUD on red-tinted black.
 		const hex = resolveColor(theme, "text");
@@ -231,6 +214,19 @@ test("the twelve chromatic palettes stay vivid: broad RGB range and at least 60%
 		assert.ok(range >= 85, `${file}: body ${hex} has only ${range} RGB channel range (<85)`);
 		assert.ok(hslSaturation(hex) >= 0.6, `${file}: body ${hex} has only ${(hslSaturation(hex) * 100).toFixed(1)}% HSL saturation (<60%)`);
 	}
+});
+
+test("Cosmic Dark keeps Cosmos's gold stars above darker blue-black surfaces", () => {
+	const cosmic = themes.get("1337-cosmic-dark.json") as Theme;
+	const cosmos = themes.get("1337-cosmos.json") as Theme;
+	for (const role of ["void", "panel", "userBg", "okBg", "errBg"]) {
+		assert.ok(relativeLuminance(resolveColor(cosmic, role)) < relativeLuminance(resolveColor(cosmos, role)), role);
+	}
+	const [r, g, b] = rgbChannels(cosmic.export.pageBg);
+	assert.ok(r < g && g < b && b <= 16, "keep a hint of blue in the black background");
+	const gold = hslHue(resolveColor(cosmic, "accent"));
+	assert.ok(gold >= 35 && gold <= 55, "star-gold accent");
+	assert.ok(hueDistance(hslHue(resolveColor(cosmic, "syntaxKeyword")), hslHue(resolveColor(cosmic, "syntaxFunction"))) > 90);
 });
 
 test("Skynet follows the Termovision HUD color hierarchy", () => {
@@ -275,61 +271,71 @@ test("Skynet Dark preserves the red-on-near-black variant and shares the HUD loa
 	assert.deepEqual(darkSidecar.spinner, mainSidecar.spinner, "dark Skynet keeps the same crimson pyramid profile");
 });
 
-test("palette readability, semantic separation, and role contrast stay measured", () => {
-	const surfaceNames = ["void", "panel", "selectedBg", "toolPendingBg", "toolSuccessBg", "toolErrorBg"];
-	const statusRoles = ["accent", "error", "warning", "success"];
-	const syntaxRoles = ["syntaxComment", "syntaxKeyword", "syntaxFunction", "syntaxVariable", "syntaxString", "syntaxNumber", "syntaxType", "syntaxOperator", "syntaxPunctuation"];
-	const thinkingRoles = ["thinkingOff", "thinkingMinimal", "thinkingLow", "thinkingMedium", "thinkingHigh", "thinkingXhigh"];
-	const surfaces = [...new Set(["void", "panel", "selectedBg", "toolPendingBg", "toolSuccessBg", "toolErrorBg"])] as const;
-	const minContrast = (current: Theme, fg: string, bgs: string[]) => Math.min(...bgs.map((bg) => contrastRatio(fg, resolveColor(current, bg))));
+// Theme.colors contains the source RGB even in 256-color mode. Read the actual
+// escape sequences Pi emits and let pi-tui resolve its fixed palette indices.
+function indexedHex(ansi: string): string {
+	const match = /^\x1b\[(?:38|48);5;(\d+)m$/.exec(ansi);
+	assert.ok(match && Number(match[1]) >= 16, `expected a fixed ANSI palette index, got ${JSON.stringify(ansi)}`);
+	return colorToHex(indexedColor(Number(match[1])));
+}
 
+const syntaxRoles = ["syntaxComment", "syntaxKeyword", "syntaxFunction", "syntaxVariable", "syntaxString", "syntaxNumber", "syntaxType", "syntaxOperator", "syntaxPunctuation"] as const;
+const statusRoles = ["accent", "error", "warning", "success"] as const;
+const markdownRoles = ["mdHeading", "mdLink", "mdLinkUrl", "mdCode", "mdCodeBlock", "mdCodeBlockBorder", "mdQuote", "mdQuoteBorder", "mdHr", "mdListBullet"] as const;
+
+for (const mode of ["truecolor", "256color"] as const) {
+	test(`Pi ${mode} keeps text readable and status, syntax and brightness tiers distinct`, () => {
+		for (const [file, theme] of themes) {
+			const host = loadThemeFromPath(join(themesDir, file), mode);
+			const fg = (key: ThemeColor) => mode === "256color" ? indexedHex(host.getFgAnsi(key)) : colorToHex(host.colors[key]);
+			const bg = (key: ThemeBg) => mode === "256color" ? indexedHex(host.getBgAnsi(key)) : colorToHex(host.colors[key]);
+			// The terminal background is either untouched or set via OSC 11, never indexed.
+			const terminal = { void: resolveColor(theme, "void"), untinted: "#1e1e1e" };
+			const tools = { toolPendingBg: bg("toolPendingBg"), toolSuccessBg: bg("toolSuccessBg"), toolErrorBg: bg("toolErrorBg") };
+			const messages = { userMessageBg: bg("userMessageBg"), customMessageBg: bg("customMessageBg") };
+			const check = (roles: readonly ThemeColor[], surfaces: Record<string, string>, minimum = 4.5) => {
+				for (const role of roles) {
+					const color = fg(role);
+					for (const [name, surface] of Object.entries(surfaces)) {
+						const ratio = contrastRatio(color, surface);
+						assert.ok(ratio >= minimum, `${file}: ${role} on ${name} is ${ratio.toFixed(2)}:1 (<${minimum})`);
+					}
+				}
+			};
+			const bodyMinimum = mode === "truecolor" ? 7 : 4.5;
+			check(["text", "toolOutput"], { void: terminal.void, ...tools }, bodyMinimum);
+			check(["userMessageText"], { userMessageBg: messages.userMessageBg }, bodyMinimum);
+			check(["customMessageText"], { customMessageBg: messages.customMessageBg }, bodyMinimum);
+			check(["customMessageLabel"], { customMessageBg: messages.customMessageBg });
+			check(["text", "dim", "muted", ...statusRoles], { ...terminal, ...tools, ...messages, selectedBg: bg("selectedBg") });
+			check(["toolTitle", "toolOutput"], { ...terminal, ...tools });
+			check(syntaxRoles, { ...terminal, ...tools, ...messages });
+			check(markdownRoles, { ...terminal, ...messages });
+			check(["searchMatchText"], { searchMatchBg: bg("searchMatchBg") });
+			check(["scrollbarThumb"], { scrollbarTrack: fg("scrollbarTrack") });
+			check(["thinkingMax"], terminal);
+			assert.notEqual(fg("thinkingMax"), fg("thinkingXhigh"), file + ": max should stand out from xhigh");
+			check(["toolDiffAdded", "toolDiffContext"], { ...terminal, toolSuccessBg: tools.toolSuccessBg });
+			check(["toolDiffRemoved"], { ...terminal, toolErrorBg: tools.toolErrorBg });
+
+			const tiers = ["border", "dim", "muted", "text"] as const;
+			for (let i = 1; i < tiers.length; i++) {
+				const gap = relativeLuminance(fg(tiers[i])) - relativeLuminance(fg(tiers[i - 1]));
+				assert.ok(mode === "truecolor" ? gap >= 0.02 : gap > 0, `${file}: ${tiers[i - 1]}→${tiers[i]} lacks the luminance tier gap`);
+			}
+			assert.equal(new Set(statusRoles.map(fg)).size, statusRoles.length, `${file}: status colors collide`);
+			for (const [a, b] of [["syntaxKeyword", "syntaxType"], ["syntaxFunction", "syntaxVariable"], ["syntaxString", "syntaxComment"]] as const) {
+				assert.notEqual(fg(a), fg(b), `${file}: ${a}/${b} should remain visually distinct`);
+			}
+		}
+	});
+}
+
+test("truecolor preserves syntax variety, thinking brightness and semantic separation", () => {
+	const thinkingRoles = ["thinkingOff", "thinkingMinimal", "thinkingLow", "thinkingMedium", "thinkingHigh", "thinkingXhigh"];
 	for (const [file, theme] of themes) {
-		const voidBg = resolveColor(theme, "void");
-		const backgrounds = ["void", "toolPendingBg", "toolSuccessBg", "toolErrorBg"];
-		for (const role of ["text", "toolOutput"]) {
-			const color = resolveColor(theme, role);
-			for (const bg of backgrounds) {
-				const ratio = contrastRatio(color, resolveColor(theme, bg));
-				assert.ok(ratio >= 7, `${file}: ${role} on ${bg} is ${ratio.toFixed(2)}:1 (<7)`);
-			}
-		}
-		for (const [role, bg] of [["userMessageText", "userMessageBg"], ["customMessageText", "customMessageBg"]]) {
-			const ratio = contrastRatio(resolveColor(theme, role), resolveColor(theme, bg));
-			assert.ok(ratio >= 7, `${file}: ${role} on ${bg} is ${ratio.toFixed(2)}:1 (<7)`);
-		}
-		for (const role of ["dim", "muted"]) {
-			const ratio = minContrast(theme, resolveColor(theme, role), [...surfaces]);
-			assert.ok(ratio >= 4.5, `${file}: ${role} minimum surface contrast ${ratio.toFixed(2)}:1 (<4.5)`);
-		}
-		const hierarchy = ["border", "dim", "muted", "text"].map((role) => relativeLuminance(resolveColor(theme, role)));
-		for (let i = 1; i < hierarchy.length; i++) {
-			assert.ok((hierarchy[i] ?? 0) - (hierarchy[i - 1] ?? 0) >= 0.02, `${file}: ${["border", "dim", "muted", "text"][i - 1]}→${["border", "dim", "muted", "text"][i]} lacks the luminance tier gap`);
-		}
-		for (const role of syntaxRoles) {
-			for (const bg of ["void", "toolPendingBg", "toolSuccessBg", "toolErrorBg"]) {
-				const ratio = contrastRatio(resolveColor(theme, role), resolveColor(theme, bg));
-				assert.ok(ratio >= 4.5, `${file}: ${role} on ${bg} is ${ratio.toFixed(2)}:1 (<4.5)`);
-			}
-		}
-		for (const [role, bg] of [["toolDiffAdded", "toolSuccessBg"], ["toolDiffRemoved", "toolErrorBg"], ["toolDiffContext", "void"], ["toolDiffContext", "toolSuccessBg"]]) {
-			const ratio = contrastRatio(resolveColor(theme, role), resolveColor(theme, bg));
-			assert.ok(ratio >= 4.5, `${file}: ${role} on ${bg} is ${ratio.toFixed(2)}:1 (<4.5)`);
-		}
-		for (const role of statusRoles) {
-			for (const bg of ["void", "panel", "selectedBg", "toolPendingBg", "toolSuccessBg", "toolErrorBg"]) {
-				const ratio = contrastRatio(resolveColor(theme, role), resolveColor(theme, bg));
-				assert.ok(ratio >= 4.5, `${file}: ${role} on ${bg} is ${ratio.toFixed(2)}:1 (<4.5)`);
-			}
-		}
-		for (const role of ["text", "dim", "muted", ...statusRoles]) {
-			const ratio = contrastRatio(resolveColor(theme, role), "#1e1e1e");
-			assert.ok(ratio >= 4.5, `${file}: ${role} on untinted terminal #1e1e1e is ${ratio.toFixed(2)}:1 (<4.5)`);
-		}
 		const syntaxColors = syntaxRoles.map((role) => resolveColor(theme, role).toLowerCase());
 		assert.ok(new Set(syntaxColors).size >= 6, `${file}: syntax needs at least six distinct colors`);
-		for (const [a, b] of [["syntaxKeyword", "syntaxType"], ["syntaxFunction", "syntaxVariable"], ["syntaxString", "syntaxComment"]]) {
-			assert.notEqual(resolveColor(theme, a).toLowerCase(), resolveColor(theme, b).toLowerCase(), `${file}: ${a}/${b} should remain visually distinct`);
-		}
 		const luminances = thinkingRoles.map((role) => relativeLuminance(resolveColor(theme, role)));
 		for (let i = 1; i < luminances.length; i++) {
 			assert.ok((luminances[i] ?? 0) > (luminances[i - 1] ?? 0), `${file}: ${thinkingRoles[i]} must be brighter than ${thinkingRoles[i - 1]}`);

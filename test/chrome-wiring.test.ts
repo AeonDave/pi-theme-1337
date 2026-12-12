@@ -8,7 +8,7 @@ import type { Component } from "@earendil-works/pi-tui";
 import pi1337 from "../src/index.ts";
 
 type Handler = (event: Record<string, unknown>, ctx: ExtensionContext) => unknown;
-type Mounted = Component & { dispose?(): void; setText?(text: string): void };
+type Mounted = Component & { dispose?(): void; setText?(text: string): void; getText?(): string; getExpandedText?(): string };
 const clean: ExecResult = { stdout: "", stderr: "", code: 0, killed: false, truncated: false };
 const flush = () => new Promise<void>(resolve => setImmediate(resolve));
 
@@ -21,6 +21,8 @@ async function fixture(t: TestContext, mode = "tui", extra = {}) {
 	process.env.PI_1337_STATE_DIR = dir;
 	const handlers = new Map<string, Handler>();
 	let toggle!: () => unknown;
+	let copy!: () => Promise<void>;
+	const clipboard: string[] = [];
 	let header: Mounted | undefined;
 	let footer: Mounted | undefined;
 	let editor: Mounted | undefined;
@@ -40,6 +42,7 @@ async function fixture(t: TestContext, mode = "tui", extra = {}) {
 		setFooter(create?: (...args: unknown[]) => Mounted) { footer = create?.(tui, theme, footerData); },
 		setEditorComponent(create?: (...args: unknown[]) => Mounted) { factory = create; editor = create?.(tui, editorTheme, { matches: () => false }); },
 		getEditorComponent: () => factory,
+		getEditorText: () => editor?.getExpandedText?.() ?? editor?.getText?.() ?? "",
 	};
 	const ctx = { hasUI: mode === "tui" || mode === "rpc", mode, cwd: dir, ui,
 		model: { provider: "test", id: "model", reasoning: false }, isIdle: () => true,
@@ -55,9 +58,12 @@ async function fixture(t: TestContext, mode = "tui", extra = {}) {
 	pi1337({
 		on: (name: string, handler: Handler) => handlers.set(name, handler),
 		registerCommand: (_name: string, command: { handler(args: string, ctx: ExtensionContext): unknown }) => { toggle = () => command.handler("", ctx); },
-		registerShortcut() {}, registerToolRenderer() {}, registerEntryRenderer() {}, appendEntry() {},
+		registerShortcut: (key: string, shortcut: { handler(ctx: ExtensionContext): Promise<void> }) => {
+			if (key === "alt+c") copy = () => shortcut.handler(ctx);
+		},
+		registerToolRenderer() {}, registerEntryRenderer() {}, appendEntry() {},
 		exec: (...args: Parameters<ExtensionAPI["exec"]>) => { probes++; return execute(...args); },
-	} as unknown as ExtensionAPI);
+	} as unknown as ExtensionAPI, async text => { clipboard.push(text); });
 	await handlers.get("session_start")?.({}, ctx);
 	await flush();
 	return {
@@ -65,11 +71,31 @@ async function fixture(t: TestContext, mode = "tui", extra = {}) {
 		header: () => header?.render(140).join("\n"),
 		paint: () => { footer?.render(140); return editor?.render(140).join("\n"); },
 		text: (value: string) => editor?.setText?.(value),
+		copy, clipboard, editor: () => editor,
+		replaceEditor: (text: string) => ui.setEditorComponent(() => ({ getText: () => text, render: () => [], invalidate() {} })),
 		toggle, branch: () => branchChange(),
 		emit: async (name: string, event = {}) => { await handlers.get(name)?.(event, ctx); await flush(); },
 		executor: (fn: ExtensionAPI["exec"]) => { execute = fn; },
 	};
 }
+
+test("Alt+C expands a real bracketed paste and follows the current editor until disabled", async t => {
+	const f = await fixture(t);
+	const pasted = Array.from({ length: 12 }, (_, i) => `riga ${i} — città`).join("\n");
+	f.text("intro\n");
+	f.editor()!.handleInput!(`\x1b[200~${pasted}\x1b[201~`);
+	assert.match(f.editor()!.getText!(), /\[paste #1 /, "Pi folded this paste in the visible editor");
+	await f.copy();
+	assert.deepEqual(f.clipboard, [`intro\n${pasted}`]);
+	f.replaceEditor("current draft");
+	f.paint();
+	await flush();
+	await f.copy();
+	assert.deepEqual(f.clipboard, [`intro\n${pasted}`, "current draft"]);
+	await f.toggle();
+	await f.copy();
+	assert.equal(f.clipboard.length, 2, "toggle-off leaves the clipboard untouched");
+});
 
 test("live chrome wires header, Git and optional draft without render I/O", async t => {
 	t.mock.method(Date, "now", () => 1_700_000_000_000); // deterministic cache TTL, even on a stalled CI worker

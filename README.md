@@ -1,14 +1,14 @@
 # pi-theme-1337
 
-Thirteen dark palettes for Pi, from 1985 phosphor green to a red Terminator HUD. Use them on their own or with the bundled extension, which brings the prompt, model and session status into one frame.
+Fourteen dark palettes for Pi, from phosphor green to the blue-black of Cosmic Dark. Use them on their own or with the bundled extension, which brings the prompt, model and session status into one frame.
 
-![Pi running the same session in the phosphor, neon and Cyberpunk 2077 palettes, with swatches of all thirteen below.](assets/banner.png)
+![Pi running the same session in the phosphor, neon and Cyberpunk 2077 palettes, with color swatches below.](assets/banner.png)
 
 [Install](#install) · [What it adds](#what-it-adds) · [Palettes](#palettes) · [Use](#use) · [Settings](#essential-settings)
 
 ## Install
 
-Tested with Pi 1.7.0. The package requires Node.js 22.19 or later.
+Tested with Pi 1.10.0. The package requires Node.js 22.19 or later.
 
 ```sh
 pi install npm:@aeondave/pi-theme-1337
@@ -27,16 +27,17 @@ You can also install from Git with `pi install git:github.com/AeonDave/pi-theme-
 ## What it adds
 
 - **A framed prompt.** The startup header shows the active palette and workspace. The top edge of the editor shows the model and its active thinking level. Each palette has its own spinner.
+- **Fullscreen navigation.** Matches use the palette's accent. Pi inverts the current one so you can follow it as you jump between results. A bright scrollbar thumb marks your position in the chat.
 - **A slim status row.** Colored text and thin chevrons sit directly on the terminal background. For example, `main › +1 › ~2 › ?1` means one staged entry, two modified entries and one untracked entry on `main`. Conflicts use `!`. A clean branch shows just its name.
 - **Session information at a glance.** The right side shows context usage, estimated cost and subscription quota when the provider reports it. While a tool runs, its name and elapsed time appear on the left (for example, `Running npm test… 14s`). As the terminal narrows, the row keeps the context percentage visible longest.
-- **A compact transcript.** Three or more consecutive reads, searches or directory listings can fold into a single row. Click the tally to expand that group, or press `Ctrl+O` to expand all tools. Edit previews highlight changed spans, and failed calls stay visible.
+- **A compact transcript.** Long paths shorten to keep the filename and read range visible. Three or more consecutive reads, searches or directory listings can fold into a single row. Click the tally to expand that group, or press `Ctrl+O` to expand all tools. Edit previews highlight changed spans, and failed calls stay visible.
 - **An end-of-run summary.** After a run that used tools, the transcript can show `● Done in 2m 14s · edited 3 files +42 −7 · wrote 1 file · 1 command failed`. Expand it with `Ctrl+O` for per-file detail and timing. The terminal title shows when Pi is working or waiting for you.
 
-If you use `pi-persona`, the status row also shows your active persona, and the summary tells you when its agents are still working in the background.
+With `pi-persona`, the status row shows your active persona and the summary reports background work. Image reads keep Persona's inline preview. When graphics are unavailable, the row can suggest `show_image` if that tool is active.
 
 ## Palettes
 
-![One scripted Pi session cycling through all thirteen palettes with each palette’s background tint enabled.](assets/palettes.gif)
+![One scripted Pi session cycling through thirteen palettes with each palette’s background tint enabled.](assets/palettes.gif)
 
 | Theme in `/settings` | Character |
 | --- | --- |
@@ -48,6 +49,7 @@ If you use `pi-persona`, the status row also shows your active persona, and the 
 | `1337-cyberpunk-2077-edgerunner` | Muted red on burgundy-black, with yellow titles and cyan accents. |
 | `1337-neon` | Synthwave violet, hot pink and cyan. |
 | `1337-cosmos` | Starlit mauve and pastel syntax on indigo-black, with a star-gold accent. |
+| `1337-cosmic-dark` | Lilac text on near-black, rose and cyan syntax, and a pulsing gold star. |
 | `1337-poison` | Emerald green with orchid and cyan accents. |
 | `1337-magma` | Molten coral-orange with crisp cyan accents. |
 | `1337-fallout` | Yellow-lime Pip-Boy phosphor. |
@@ -58,7 +60,7 @@ If you use `pi-persona`, the status row also shows your active persona, and the 
 
 - **Toggle the redesign** with `/theme-1337`. To use the palettes with your own editor and footer on every launch, set `"disable": true` in the config file and select a palette in `/settings`.
 - **Keep your current Pi theme** with `PI_1337_THEME=off` and use the framed editor. To pin a particular palette across sessions, set the variable to its name, such as `1337-skynet-dark`. Leave the variable unset to choose freely in `/settings`.
-- **Copy your prompt** with `Alt+C`. The clipboard gets the text you entered, including your own line breaks.
+- **Copy your prompt** with `Alt+C`. The clipboard gets your original line breaks and the full text of folded pastes.
 
 ## Essential settings
 

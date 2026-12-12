@@ -4,7 +4,7 @@
   "vars": {
     "void": "#111608",
     "panel": "#202a12",
-    "selected": "#303d1d",
+    "selected": "#30372e",
     "line": "#323924",
     "body": "#c8f96c",
     "accent": "#e7ff72",
@@ -44,7 +44,11 @@
     "dim": "dim",
     "text": "body",
     "thinkingText": "quiet",
+    "scrollbarTrack": "line",
+    "scrollbarThumb": "halo",
     "selectedBg": "selected",
+    "searchMatchBg": "panel",
+    "searchMatchText": "accent",
     "userMessageBg": "panel",
     "userMessageText": "halo",
     "customMessageBg": "userBg",
@@ -70,7 +74,7 @@
     "toolDiffContext": "diff",
     "syntaxComment": "dim",
     "syntaxKeyword": "syn1",
-    "syntaxFunction": "accent",
+    "syntaxFunction": "halo",
     "syntaxVariable": "body",
     "syntaxString": "syn2",
     "syntaxNumber": "warning",
@@ -83,12 +87,13 @@
     "thinkingMedium": "think4",
     "thinkingHigh": "think5",
     "thinkingXhigh": "think6",
+    "thinkingMax": "accent",
     "bashMode": "warning"
   },
   "export": {
     "pageBg": "#111608",
     "cardBg": "#202a12",
-    "infoBg": "#303d1d"
+    "infoBg": "#30372e"
   },
   "appearance": "dark"
 }

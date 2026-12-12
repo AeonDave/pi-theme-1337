@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import {
+	BUNDLED_THEMES,
 	backgroundEnv,
 	chooseStartupTheme,
 	configFileSettings,
@@ -85,45 +86,23 @@ test("envPalette pins a palette only when PI_1337_THEME explicitly names one", (
 	assert.equal(envPalette(), undefined); // unrecognized → no pin
 	process.env.PI_1337_THEME = "  AMBER ";
 	assert.equal(envPalette(), "1337-amber"); // alias, case/space-insensitive
-	process.env.PI_1337_THEME = "ice";
-	assert.equal(envPalette(), "1337-ice");
-	process.env.PI_1337_THEME = "poison";
-	assert.equal(envPalette(), "1337-poison");
-	process.env.PI_1337_THEME = "magma";
-	assert.equal(envPalette(), "1337-magma");
-	process.env.PI_1337_THEME = "skynet-dark";
-	assert.equal(envPalette(), "1337-skynet-dark");
 	process.env.PI_1337_THEME = "green";
 	assert.equal(envPalette(), "1337");
-	process.env.PI_1337_THEME = "cyber";
-	assert.equal(envPalette(), "1337-cyber");
-	process.env.PI_1337_THEME = "cyberpunk-2077";
-	assert.equal(envPalette(), "1337-cyberpunk-2077");
-	process.env.PI_1337_THEME = "cyberpunk-2077-edgerunner";
-	assert.equal(envPalette(), "1337-cyberpunk-2077-edgerunner");
 	process.env.PI_1337_THEME = "blue"; // convenience alias for the same palette
 	assert.equal(envPalette(), "1337-cyber");
-	process.env.PI_1337_THEME = "neon";
-	assert.equal(envPalette(), "1337-neon");
-	process.env.PI_1337_THEME = "cosmos";
-	assert.equal(envPalette(), "1337-cosmos");
-	process.env.PI_1337_THEME = "1337-cosmos";
-	assert.equal(envPalette(), "1337-cosmos");
-	process.env.PI_1337_THEME = "fallout";
-	assert.equal(envPalette(), "1337-fallout");
-	process.env.PI_1337_THEME = "skynet";
-	assert.equal(envPalette(), "1337-skynet");
-	process.env.PI_1337_THEME = "1337-ice"; // full id works too
-	assert.equal(envPalette(), "1337-ice");
-	process.env.PI_1337_THEME = "1337-cyberpunk-2077";
-	assert.equal(envPalette(), "1337-cyberpunk-2077");
-	process.env.PI_1337_THEME = "1337-cyberpunk-2077-edgerunner";
-	assert.equal(envPalette(), "1337-cyberpunk-2077-edgerunner");
 });
 
-test("isBundledTheme recognizes exactly the thirteen shipped palettes", () => {
-	for (const name of ["1337", "1337-amber", "1337-ice", "1337-poison", "1337-magma", "1337-cyber", "1337-cyberpunk-2077", "1337-cyberpunk-2077-edgerunner", "1337-neon", "1337-cosmos", "1337-fallout", "1337-skynet", "1337-skynet-dark"])
+test("every bundled palette accepts its full and short names and survives reload", () => {
+	withConfigFile(JSON.stringify({ theme: "cyber" }));
+	for (const name of BUNDLED_THEMES) {
 		assert.ok(isBundledTheme(name));
+		process.env.PI_1337_THEME = name;
+		assert.equal(envPalette(), name);
+		process.env.PI_1337_THEME = name.replace(/^1337-/, "");
+		assert.equal(envPalette(), name);
+		delete process.env.PI_1337_THEME;
+		assert.equal(chooseStartupTheme(name), name);
+	}
 	assert.ok(!isBundledTheme("dark"));
 	assert.ok(!isBundledTheme("1337-custom")); // unknown sibling names are not ours to claim
 	assert.ok(!isBundledTheme(undefined));

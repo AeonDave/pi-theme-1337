@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+- Add Cosmic Dark (`1337-cosmic-dark`), a darker companion to Cosmos with a blue-black terminal tint, rose and cyan syntax and a pulsing gold star.
+- Cover all 56 Pi color roles across the bundled palettes. Highlight the current search result, make the fullscreen scrollbar easier to track and distinguish `max` from `xhigh`. Improve Markdown, selection and syntax contrast on 256-color terminals.
+- Keep filenames and read ranges visible when long paths overflow. Preserve the final autocomplete suggestion in narrow editors.
+- Copy expanded pastes with `Alt+C` and show the correct shell prompt when a folded paste begins with `!` or `!!`.
+- Align the development SDK with Pi 1.10.0 and update its affected dependencies.
+- Use a neutral attachment count in compact `read` results. When previews are enabled and inline graphics may be unavailable, suggest `show_image` if it is active and the file has a supported local extension. Keep Pi's model vision warning in both views.
+- Keep custom inline previews from downstream `read` renderers in the themed row when image previews are enabled.
+
 ## [0.6.0] - 2026-11-29
 
 - Refresh the framed prompt and its draft estimate when Pi completes a unique Tab suggestion asynchronously. Restore mouse positioning after resizing through the bare editor layout.

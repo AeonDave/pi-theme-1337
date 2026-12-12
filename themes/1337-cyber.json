@@ -44,7 +44,11 @@
     "dim": "dim",
     "text": "body",
     "thinkingText": "quiet",
+    "scrollbarTrack": "line",
+    "scrollbarThumb": "halo",
     "selectedBg": "selected",
+    "searchMatchBg": "panel",
+    "searchMatchText": "accent",
     "userMessageBg": "panel",
     "userMessageText": "halo",
     "customMessageBg": "userBg",
@@ -83,6 +87,7 @@
     "thinkingMedium": "think4",
     "thinkingHigh": "think5",
     "thinkingXhigh": "think6",
+    "thinkingMax": "accent",
     "bashMode": "warning"
   },
   "export": {

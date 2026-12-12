@@ -146,35 +146,20 @@ export const BUNDLED_THEMES = [
 	"1337-cyberpunk-2077-edgerunner",
 	"1337-neon",
 	"1337-cosmos",
+	"1337-cosmic-dark",
 	"1337-fallout",
 	"1337-skynet",
 	"1337-skynet-dark",
 ] as const;
 
-/** Short aliases → registered theme ids. All are also selectable via `/settings`. */
-const THEME_ALIASES: Record<string, string> = {
-	green: "1337",
-	amber: "1337-amber",
-	ice: "1337-ice",
-	poison: "1337-poison",
-	magma: "1337-magma",
-	cyber: "1337-cyber",
-	blue: "1337-cyber",
-	"cyberpunk-2077": "1337-cyberpunk-2077",
-	"cyberpunk-2077-edgerunner": "1337-cyberpunk-2077-edgerunner",
-	neon: "1337-neon",
-	cosmos: "1337-cosmos",
-	fallout: "1337-fallout",
-	skynet: "1337-skynet",
-	"skynet-dark": "1337-skynet-dark",
-};
-
+/** Each bundled id also accepts its short name. Only green and blue need aliases. */
 function paletteFrom(value: string | undefined): string | undefined {
 	const raw = value?.trim().toLowerCase();
 	if (!raw || raw === "on" || raw === "off") return undefined;
-	if (Object.hasOwn(THEME_ALIASES, raw)) return THEME_ALIASES[raw];
-	if (isBundledTheme(raw)) return raw;
-	return undefined;
+	if (raw === "green") return THEME_NAME;
+	if (raw === "blue") return "1337-cyber";
+	const name = raw === THEME_NAME || raw.startsWith("1337-") ? raw : `1337-${raw}`;
+	return isBundledTheme(name) ? name : undefined;
 }
 
 export function isDisabled(): boolean {

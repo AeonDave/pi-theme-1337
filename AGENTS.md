@@ -13,17 +13,18 @@ pi-1337/
 │   ├── 1337.json       # 1985-inspired yellow-green phosphor + amber UI accents
 │   ├── 1337-amber.json   # amber CRT sibling      ┐
 │   ├── 1337-ice.json     # cool blue-white         │
-│   ├── 1337-cyber.json   # modern indigo-blue      ├ same 51-token contract, other hues
+│   ├── 1337-cyber.json   # modern indigo-blue      ├ same Pi color roles, other hues
 │   ├── 1337-cyberpunk-2077.json # neon yellow + cyan-blue accents on black
 │   ├── 1337-cyberpunk-2077-edgerunner.json # muted red + yellow titles + cyan accent on burgundy-black
 │   ├── 1337-neon.json    # synthwave violet        │
 │   ├── 1337-cosmos.json  # starlit mauve + star-gold accent on indigo-black│
+│   ├── 1337-cosmic-dark.json # lilac + rose and cyan syntax on blue-black
 │   ├── 1337-poison.json  # toxic green/orchid mix   │
 │   ├── 1337-magma.json   # molten coral/orange + cyan│
 │   ├── 1337-fallout.json # radioactive Pip-Boy lime │
 │   ├── 1337-skynet.json  # Terminator 2 warm-white HUD on red-tinted black
 │   ├── 1337-skynet-dark.json # red-on-near-black sibling                      ┘
-│   └── *.pi1337        # per-palette spinner; both Cyberpunk variants, Fallout, and both Skynets opt into tint (not theme resources)
+│   └── *.pi1337        # per-palette spinner and optional terminal tint (not theme resources)
 ├── src/
 │   ├── index.ts        # wiring: events, /theme-1337 command, copy shortcut, apply/clear, theme switch, spinner timer
 │   ├── editor.ts       # FramedEditor (CustomEditor subclass) + setEditorComponent factory
@@ -76,7 +77,7 @@ pi-1337/
     ├── background.test.ts # OSC 11 build/reset, hex resolution
     ├── spinner.test.ts   # sidecar motion profiles and frame selection
     ├── redraw-guard.test.ts # pass-through, coalescing, full-redraw, ownership-safe disposal
-    ├── theme.test.ts     # 51-token contract + var resolution + monochrome guard
+    ├── theme.test.ts     # Pi schema, palette identity and truecolor/256-color contrast
     ├── architecture.test.ts # source guards: footer render stays pure, quota stays pure and cached, avatar uses Pi's Image
     ├── host.test.ts      # the pinned Pi release loads the package and every palette
     ├── package.test.ts   # manifest and lockfile identity agree
@@ -120,7 +121,7 @@ box **and** the fixed prompt gutter shift it correctly — no cursor math needed
   to the branch and yield before left-hand details. No Nerd Font detection,
   fixed RGB colors, extra footer rows or private editor internals.
 - **Draft size is optional and approximate.** `draftTokens` defaults off. The
-  editor uses Pi 1.7's public `estimateTokens` over `getExpandedText()` and caches
+  editor uses Pi's public `estimateTokens` over `getExpandedText()` and caches
   the label until a public mutation/invalidation. It never replaces `onChange`
   (Pi owns that callback), never enters context totals, and never scans the draft
   on spinner-only redraws. At least 256 estimated tokens are needed; the whole
@@ -140,7 +141,7 @@ box **and** the fixed prompt gutter shift it correctly — no cursor math needed
   settlement force refreshes. Cache reset invalidates scheduled and in-flight
   reads; no late completion may repaint a cleared session. No render I/O or
   polling timer; external idle edits wait for the next event.
-- **Pi 1.7 render arrays are read-only.** Adapters keep host arrays read-only
+- **Pi render arrays are read-only.** Adapters keep host arrays read-only
   through their memoization and pass-through paths, allocating only when they
   actually transform rows. Do not cast away the host contract.
 - **Pure modules.** `frame.ts` / `format.ts` / `width.ts` / `background.ts` / `avatar.ts` /
@@ -187,9 +188,8 @@ box **and** the fixed prompt gutter shift it correctly — no cursor math needed
   On the current host it forwards `handleMouse`,
   invalidating cursor/handled changes but not unhandled press/drag/release events
   owned by terminal text selection. Editing, autocomplete, history, and keybindings
-  stay the base class's. Never swallow input. (The clean-copy feature stays out
-  of the editor: it's a top-level `registerShortcut` reading `getText()`, not a
-  key intercept.)
+  stay the base class's. Never swallow input. The clean-copy feature stays in
+  a top-level `registerShortcut` so the active editor always owns its key handling.
 - **The border carries exactly one label: the model identity, top-right.**
   `frameEditor` takes a `borderLabel` ladder (`RowCandidate[]`, widest first).
   The top row is corner, at least two rule cells, a space, the label, a space,
@@ -214,7 +214,8 @@ box **and** the fixed prompt gutter shift it correctly — no cursor math needed
   leading whitespace as the host does: a leading `!` flips `›` to a
   `bashMode`-colored `$`, and `!!` — the host runs it and keeps its output out
   of the model's context, painting the block `dim` — to a `dim` `$`. The sigil
-  is the whole signal: no text label joins it.
+  is the whole signal. Resolve folded pastes that can supply either prefix
+  character and cache the result until the draft changes.
   `shortCwd` anchors `~` on segment boundaries — case-insensitively on Windows —
   and treats `~` as an anchor, not a segment (`~/src/project` stays whole; the
   ellipsis appears only when segments are omitted), so a `HOME` with a trailing
@@ -507,7 +508,11 @@ box **and** the fixed prompt gutter shift it correctly — no cursor math needed
   per-call state still owns each row and its isolated lanes. Generic fallbacks
   are built only when their lane is selected and cached until their inputs or
   presentation change; genuine hidden renderer hooks still receive every update
-  and final callback for cleanup. Tool views cache one rendered width/padding
+  and final callback for cleanup. A successful `read` with an image attachment
+  and previews enabled can use a downstream custom result component under the
+  polished call header. It shares the baseline lane's state and component
+  lifecycle. Pi's stock result renderer keeps the compact attachment view.
+  Tool views cache one rendered width/padding
   combination and clear it on invalidation, so spinner redraws do not repeat
   wrapping and highlighting. The adapter must cost what a host row costs: each
   row keeps one shell (Box or Container) per slot across frames and rebuilds it
@@ -542,6 +547,8 @@ box **and** the fixed prompt gutter shift it correctly — no cursor math needed
   Row headers lead with the title; the duration (shown from one second up) and
   the expand hint recede in `dim` and yield in whole rungs — the hint first,
   then the duration — before the title truncates; neither is ever clipped.
+  When a file title itself overflows, keep the verb and favor the basename
+  and line range over parent directories. Expanded arguments stay complete.
   A bash row that is still running (pending or partial) carries stock Pi's
   ` (timeout 30s)` as one more dim rung after the title, the first to yield
   and gone with the final result. The value is the model's: only a finite,
@@ -741,7 +748,7 @@ box **and** the fixed prompt gutter shift it correctly — no cursor math needed
   `working`/`chromeActive` and clears the spinner timer so a re-enable never inherits
   a frozen frame.
 - **Clean-copy shortcut.** `PI_1337_COPY_KEY` (default `alt+c`, empty = off)
-  copies the editor's logical buffer via `copyToClipboard(getText())`. Native
+  copies the active editor's expanded text via `ctx.ui.getEditorText()`. Native
   terminal selection grabs rendered cells (`│`, padding, per-row newlines) and
   cannot be fixed at the app layer; this is the clean escape hatch.
 - **TUI-only side effects.** Guard with `ctx.hasUI` then `ctx.mode === "tui"`
@@ -856,7 +863,8 @@ box **and** the fixed prompt gutter shift it correctly — no cursor math needed
   parsed numbers are ever displayed, never the status text. No status, or one
   that does not parse, gives the behaviour without pi-persona.
   Nothing here may depend on pi-persona being installed.
-- **Theme contract.** All thirteen `themes/*.json` define the same 51 tokens;
+- **Theme contract.** All bundled `themes/*.json` define every role in Pi's
+  published schema, including the optional search, scrollbar and max-effort colors.
   `theme.test.ts` enforces the set + valid color resolution for every palette,
   checks each file's `name` matches its filename, and applies the green
   phosphor/amber-role rule to the default `1337.json` only — the amber/ice/

@@ -1,6 +1,6 @@
 # Architecture
 
-pi-1337 is a Pi package with two parts: thirteen color-only theme files and an extension that presents Pi's editor and tool transcript in a phosphor-style interface. The theme files remain valid Pi palettes; extension-only settings live in adjacent `.pi1337` sidecars.
+pi-1337 bundles color-only Pi themes and an extension that presents Pi's editor and tool transcript in a phosphor-style interface. Extension-only settings live in adjacent `.pi1337` sidecars.
 
 ## Boundaries
 
@@ -36,6 +36,11 @@ Pi extension API ─> index.ts ─> editor.ts ─> frame.ts
 
 ## Editor rendering
 
+The prompt reads a folded paste when it can supply the leading `!` or `!!` shell marker.
+The draft meter and shell marker share the same invalidation points, so spinner ticks
+do not expand the draft again. The copy shortcut asks Pi for the current editor's text
+through `ctx.ui.getEditorText()`, including folded pastes.
+
 The editor wrapper asks Pi's base editor to render at the space available inside the frame. A pure formatter removes the host's top and bottom rules, adds the rounded outline and side gutters, then centers the result. The prompt marker and spinner occupy reserved gutters; a status row appears inside the bottom edge when autocomplete is closed.
 
 The wrapper leaves editing, cursor handling, autocomplete, history, and keybindings to Pi. It uses Pi TUI's exported width functions so the measured frame matches the renderer that paints it. A dependency-free width fallback supports pure module tests.
@@ -60,6 +65,16 @@ State is kept per provider, so switching model away and back keeps the figures. 
 The view is rebuilt on events — a response, a message's end, a model or session change, a run or turn boundary — and cached; rendering only reads the cache, so an expired window disappears at the next event rather than on a timer. A quota above 70% (or `limit`) is content and stays while the row narrows, yielding only to the context percentage; a calm one is a decoration that goes after the gauge. Nothing about quota enters the summary row or the terminal title. Not known from any of these sources: the plan, the absolute limit, model-scoped or overage windows, and when a `limit` will lift. `PI_1337_QUOTA=off` turns the feature off.
 
 ## Tool views
+
+On narrow screens the file heading drops optional metadata before shortening its path.
+The action stays on the left. The basename and any line range take priority over parent
+directories. Expand the row to read the full arguments.
+
+An image read keeps its attachment count and any warning that the model cannot see the
+image. With previews enabled, a custom downstream renderer can supply an inline thumbnail.
+Pi still owns native terminal graphics. Herdr may report Kitty even when the outer terminal
+cannot display it, so the theme also considers explicit protocol settings before suggesting
+an active `show_image` tool. No file is reopened by the theme.
 
 The extension registers renderers for compact tool headers, output previews, and edit diffs. This changes transcript presentation only; it does not alter tool schemas, arguments, prompts, execution, or results. Original host renderers return when the redesign is disabled. `PI_1337_POLISH=off` keeps the host's tool views while retaining the framed editor.
 
@@ -159,7 +174,9 @@ Pi owns notices, dialogs, widgets, retry indicators, compaction indicators, and 
 
 ## Development dependencies
 
-The two Pi development packages are pinned to the installed 1.7.0 release.
+The two Pi development packages are pinned to the installed 1.10.0 release.
+The scoped `minimatch` override applies only to the development SDK in this
+checkout. Pi manages its own installed dependencies.
 Host packages remain wildcard peers for package loading; this does not promise
 support for older Pi releases. Keep the development pair and lockfile aligned.
 

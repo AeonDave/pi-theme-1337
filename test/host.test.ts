@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { DefaultResourceLoader, SettingsManager } from "@earendil-works/pi-coding-agent";
+import { BUNDLED_THEMES } from "../src/config.ts";
 
 const packageJson = JSON.parse(readFileSync(resolve(import.meta.dirname, "../package.json"), "utf8")) as {
 	devDependencies: { "@earendil-works/pi-coding-agent": string };
@@ -38,9 +39,7 @@ test(`Pi ${hostVersion} loads the package and all palettes through its real reso
 		}
 		const themes = loader.getThemes();
 		assert.deepEqual(themes.diagnostics, []);
-		assert.deepEqual(themes.themes.map((theme) => theme.name).sort(), [
-			"1337", "1337-amber", "1337-cosmos", "1337-cyber", "1337-cyberpunk-2077", "1337-cyberpunk-2077-edgerunner", "1337-fallout", "1337-ice", "1337-magma", "1337-neon", "1337-poison", "1337-skynet", "1337-skynet-dark",
-		]);
+		assert.deepEqual(themes.themes.map((theme) => theme.name).sort(), [...BUNDLED_THEMES].sort());
 	} finally {
 		keys.forEach((key, i) => saved[i] === undefined ? delete process.env[key] : process.env[key] = saved[i]);
 		rmSync(dir, { recursive: true, force: true });

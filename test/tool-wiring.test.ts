@@ -3,9 +3,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { initTheme, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
-import type { ExtensionAPI, ExtensionContext, ToolRendererResolver, ToolRenderers } from "@earendil-works/pi-coding-agent";
-import { Text, type TUI } from "@earendil-works/pi-tui";
+import { createExtensionRuntime, createReadToolDefinition, ExtensionRunner, initTheme, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
+import type { Extension, ExtensionAPI, ExtensionContext, ToolRendererResolver, ToolRenderers } from "@earendil-works/pi-coding-agent";
+import { getCapabilities, setCapabilities, Text, type Component, type TUI } from "@earendil-works/pi-tui";
 import pi1337 from "../src/index.ts";
 import { stripAnsi, visibleWidth } from "../src/width.ts";
 
@@ -13,7 +13,7 @@ initTheme("dark", false);
 
 type Handler = (event: Record<string, unknown>, ctx: ExtensionContext) => unknown;
 
-function harness() {
+function harness(getActiveTools = () => [] as string[], getSettings: ExtensionAPI["getSettings"] = () => ({})) {
 	const handlers = new Map<string, Handler>();
 	const resolvers: ToolRendererResolver[] = [];
 	let toggle: ((args: string, ctx: ExtensionContext) => unknown) | undefined;
@@ -28,6 +28,8 @@ function harness() {
 		registerShortcut() {},
 		registerCommand(_name: string, command: { handler: typeof toggle }) { toggle = command.handler; },
 		registerToolRenderer(resolver: ToolRendererResolver) { resolvers.push(resolver); },
+		getActiveTools,
+		getSettings,
 		registerEntryRenderer() {},
 		appendEntry() {},
 	} as unknown as ExtensionAPI;
@@ -137,6 +139,240 @@ test("polish opt-out leaves all host renderers alone", async () => isolated(asyn
 	for (const resolve of h.resolvers) assert.equal(resolve("read", () => baseline), baseline);
 	const thirdParty = monitorRenderers().renderers;
 	for (const resolve of h.resolvers) assert.equal(resolve("monitor", () => thirdParty), thirdParty);
+}));
+
+const png = { type: "image" as const, mimeType: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAC0lEQVR4nGP4DwUAI+UH+Yo0eLMAAAAASUVORK5CYII=" };
+
+test("compact read suggests an active show_image when inline graphics are unavailable or Herdr's outer terminal is unknown", async () => isolated(async () => {
+	const capabilities = getCapabilities();
+	const terminalProgram = process.env.TERM_PROGRAM;
+	const protocolOverride = process.env.PI_IMAGE_PROTOCOL;
+	let activeTools: string[] = [];
+	let toolLookups = 0;
+	let toolLoadoutBound = true;
+	let protocol: "kitty" | "iterm2" | undefined;
+	let settingsBound = true;
+	let settingsLookups = 0;
+	const h = harness(() => {
+		toolLookups++;
+		if (!toolLoadoutBound) throw new Error("tool loadout is not initialized");
+		return activeTools;
+	}, () => {
+		settingsLookups++;
+		if (!settingsBound) throw new Error("unbound extension");
+		return { terminal: { images: protocol } };
+	});
+	try {
+		delete process.env.TERM_PROGRAM;
+		delete process.env.PI_IMAGE_PROTOCOL;
+		setCapabilities({ ...capabilities, images: null });
+		await h.emit("session_start");
+		const args = { path: "sample.png" };
+		const stock = createReadToolDefinition(h.ctx.cwd) as ToolRenderers;
+		const row = new ToolExecutionComponent("read", "image", args, { showImages: true }, h.resolvers[0]!("read", () => stock),
+			{ requestRender() {} } as TUI, h.ctx.cwd);
+		const imageResult = { content: [{ type: "text", text: "Read image file [image/png]" }, png], details: { imageUnsupportedByModel: "text-model" }, isError: false };
+		const text = () => stripAnsi(row.render(120).join("\n"));
+		row.updateResult(imageResult);
+		assert.doesNotMatch(text(), /show_image/, "the companion tool may be missing or denied");
+		assert.doesNotMatch(text(), /show_image/);
+		assert.equal(toolLookups, 1, "one active-tool lookup across a synchronous render pass");
+		await Promise.resolve();
+		activeTools = ["show_image"];
+		assert.match(text(), /1 image attachment · preview with show_image/);
+		assert.match(text(), /text-model.*does not support images/, "the operator can still preview the attachment");
+		assert.doesNotMatch(text(), /display handled by host/);
+		await Promise.resolve();
+		toolLoadoutBound = false;
+		assert.match(text(), /1 image attachment/);
+		assert.doesNotMatch(text(), /show_image/, "an unbound tool loadout keeps the attachment row usable");
+		toolLoadoutBound = true;
+		row.setExpanded(true);
+		assert.doesNotMatch(text(), /show_image/);
+		row.setExpanded(false);
+		row.setShowImages(false);
+		assert.match(text(), /1 image attachment · previews hidden/);
+		assert.doesNotMatch(text(), /show_image/);
+		row.setShowImages(true);
+		await Promise.resolve();
+		activeTools = [];
+		assert.doesNotMatch(text(), /show_image/, "a grant can change while the row stays in history");
+		await Promise.resolve();
+		activeTools = ["show_image"];
+		for (const path of ["\\\\host\\share\\sample.png", "https://host/sample.png", "sample.BMP", "sample.apng", "extensionless"]) {
+			row.updateArgs({ path });
+			assert.doesNotMatch(text(), /show_image/, path);
+		}
+		row.updateArgs(args);
+		row.updateResult({ content: [{ type: "text", text: "plain text" }], details: undefined, isError: false });
+		assert.doesNotMatch(text(), /image attachment|show_image/);
+		setCapabilities({ ...capabilities, images: "kitty" });
+		row.updateResult(imageResult);
+		assert.match(text(), /1 image attachment/);
+		assert.doesNotMatch(text(), /show_image/);
+		assert.equal((row.render(120).join("\n").match(/\x1b_Ga=T/g) ?? []).length, 1);
+		assert.equal(settingsLookups, 0);
+		process.env.TERM_PROGRAM = "herdr";
+		assert.match(text(), /preview with show_image/);
+		assert.match(text(), /preview with show_image/);
+		assert.equal(settingsLookups, 1, "one settings lookup per paint");
+		for (protocol of ["kitty", "iterm2"] as const) {
+			await Promise.resolve();
+			assert.doesNotMatch(text(), /show_image/, "an explicit terminal.images also selects native output on Herdr");
+		}
+		await Promise.resolve();
+		settingsBound = false;
+		assert.match(text(), /preview with show_image/, "replayed rows may precede the settings binding");
+		process.env.PI_IMAGE_PROTOCOL = "kitty";
+		assert.doesNotMatch(text(), /show_image/);
+	} finally {
+		setCapabilities(capabilities);
+		if (terminalProgram === undefined) delete process.env.TERM_PROGRAM;
+		else process.env.TERM_PROGRAM = terminalProgram;
+		if (protocolOverride === undefined) delete process.env.PI_IMAGE_PROTOCOL;
+		else process.env.PI_IMAGE_PROTOCOL = protocolOverride;
+		await h.emit("session_shutdown");
+	}
+}));
+
+for (const themeFirst of [true, false]) test(`read decorator keeps one caption, warning and preview (theme first: ${themeFirst})`, async () => isolated(async () => {
+	const capabilities = getCapabilities();
+	const override = process.env.PI_IMAGE_PROTOCOL;
+	const h = harness(() => ["show_image"]);
+	try {
+		setCapabilities({ ...capabilities, images: null });
+		await h.emit("session_start");
+		const stock = createReadToolDefinition(h.ctx.cwd) as ToolRenderers;
+		// As with pi-persona, decorate the actual body returned by next(), which
+		// may be the theme or Pi's stock Text, and keep it across host updates.
+		const decorate: ToolRendererResolver = (_name, next) => {
+			const base = next()!;
+			return { ...base, renderResult(result, options, theme, context) {
+				const body = base.renderResult!(result, options, theme, { ...context, lastComponent: context.state.body });
+				context.state.body = body;
+				if (!context.showImages || getCapabilities().images) return body;
+				return { invalidate: () => body.invalidate(), render: width => [...body.render(width), "thumbnail"] };
+			} };
+		};
+		const resolvers = themeFirst ? [...h.resolvers, decorate] : [decorate, ...h.resolvers];
+		const runner = new ExtensionRunner([{ toolRenderers: resolvers } as Extension], createExtensionRuntime(), h.ctx.cwd,
+			{} as ConstructorParameters<typeof ExtensionRunner>[3], {} as ConstructorParameters<typeof ExtensionRunner>[4]);
+		const row = new ToolExecutionComponent("read", "decorated", { path: "photo.png" }, { showImages: true },
+			runner.resolveToolRenderers("read", () => stock), { requestRender() {} } as TUI, h.ctx.cwd);
+		const value = {
+			content: [{ type: "text", text: "Read image file [image/png]" }, png],
+			details: { imageUnsupportedByModel: "text-model\x1b]52;c;evil\x07\u202e" }, isError: false,
+		};
+		const saved = JSON.stringify(value);
+		row.updateResult(value);
+		const text = () => {
+			const raw = row.render(120).join("\n");
+			assert.doesNotMatch(raw, /evil|\u202e/);
+			const output = stripAnsi(raw);
+			assert.equal(output.match(/text-model does not support images/g)?.length, 1);
+			return output;
+		};
+		assert.equal(text().match(/1 image attachment · preview with show_image/g)?.length, 1);
+		assert.equal(text().match(/thumbnail/g)?.length, 1);
+		row.setExpanded(true);
+		assert.equal(text().match(/Read image file/g)?.length, 1);
+		assert.equal(text().match(/thumbnail/g)?.length, 1);
+		assert.doesNotMatch(text(), /show_image/);
+		row.setExpanded(false);
+		row.setShowImages(false);
+		assert.match(text(), /1 image attachment · previews hidden/);
+		assert.doesNotMatch(text(), /thumbnail|show_image/);
+		setCapabilities({ ...capabilities, images: "kitty" });
+		process.env.PI_IMAGE_PROTOCOL = "kitty";
+		row.setShowImages(true);
+		assert.match(text(), /1 image attachment/);
+		assert.doesNotMatch(text(), /thumbnail|show_image/);
+		assert.equal(row.render(120).join("\n").match(/\x1b_Ga=T/g)?.length, 1);
+		assert.equal(JSON.stringify(value), saved);
+	} finally {
+		setCapabilities(capabilities);
+		if (override === undefined) delete process.env.PI_IMAGE_PROTOCOL;
+		else process.env.PI_IMAGE_PROTOCOL = override;
+		await h.emit("session_shutdown");
+	}
+}));
+
+test("the theme-first resolver keeps one downstream preview on the image read, even in a folded run", async () => isolated(async () => {
+	const capabilities = getCapabilities();
+	const h = harness();
+	try {
+		setCapabilities({ ...capabilities, images: null });
+		const args = { path: "preview.png" };
+		const imageResult = {
+			content: [{ type: "text" as const, text: "Read image file [image/png]" }, { type: "image" as const, mimeType: "image/png", data: "payload" }],
+			details: { imageUnsupportedByModel: "text-model" }, isError: false,
+		};
+		const stock = createReadToolDefinition(h.ctx.cwd) as ToolRenderers;
+		const seen: { previous: Component | undefined; state: Record<string, unknown> }[] = [];
+		let invalidations = 0;
+		const downstream: ToolRendererResolver = (name, next) => {
+			const base = next();
+			if (name !== "read") return base;
+			return { ...base, renderResult(_result, options, _theme, context) {
+				seen.push({ previous: context.lastComponent, state: context.state });
+				context.state.expanded = options.expanded;
+				return context.lastComponent ?? {
+					render: () => ["\x1b[38;2;1;2;3m▀▄\x1b[0m", ...(context.state.expanded ? ["expanded preview"] : [])],
+					invalidate() { invalidations++; },
+				};
+			} };
+		};
+		const extension = (toolRenderers: ToolRendererResolver[]) => ({ toolRenderers }) as Extension;
+		const runner = new ExtensionRunner([extension(h.resolvers), extension([downstream])], createExtensionRuntime(), h.ctx.cwd,
+			{} as ConstructorParameters<typeof ExtensionRunner>[3], {} as ConstructorParameters<typeof ExtensionRunner>[4]);
+		const renderers = () => runner.resolveToolRenderers("read", () => stock);
+		const makeImageRow = () => new ToolExecutionComponent("read", "image-row", args, { showImages: true }, renderers(), { requestRender() {} } as TUI, h.ctx.cwd);
+		const text = (row: ToolExecutionComponent, width = 90) => stripAnsi(row.render(width).join("\n"));
+		await h.emit("session_start");
+		const row = makeImageRow();
+		await h.emit("tool_execution_start", { toolCallId: "image-row", toolName: "read", args });
+		row.updateResult(imageResult);
+		const neighbors = [];
+		for (const id of ["a", "b", "c"]) neighbors.push(await h.settledCall("read", id, { path: `${id}.ts` }));
+		assert.equal(neighbors[0]!.text(), "");
+		assert.match(neighbors[2]!.text(), /^● Read a\.ts, b\.ts, c\.ts /);
+		assert.match(text(row), /● Read preview\.png/);
+		assert.equal(text(row).match(/▀▄/g)?.length, 1);
+		assert.match(row.render(90).join("\n"), /\x1b\[38;2;1;2;3m▀▄/);
+		assert.equal(seen.length, 1, "repeated paints reuse the component from the last host update");
+		row.setExpanded(true);
+		assert.equal(text(row).match(/▀▄/g)?.length, 1);
+		assert.match(text(row), /expanded preview/);
+		assert.equal(text(row).match(/text-model does not support images/g)?.length, 1);
+		assert.equal(seen.length, 2);
+		assert.ok(seen[1]?.previous);
+		assert.equal(seen[1]?.state, seen[0]?.state);
+		row.invalidate();
+		assert.ok(invalidations > 0);
+		assert.equal(seen[2]?.previous, seen[1]?.previous);
+		assert.equal(text(row).match(/▀▄/g)?.length, 1);
+		row.setExpanded(false);
+		row.setShowImages(false);
+		assert.match(text(row), /1 image attachment · previews hidden/);
+		assert.doesNotMatch(text(row), /▀▄/);
+		row.setShowImages(true);
+		row.updateResult(imageResult, true);
+		assert.doesNotMatch(text(row), /▀▄/);
+		row.updateResult({ ...imageResult, isError: true });
+		assert.doesNotMatch(text(row), /▀▄/);
+		row.updateResult({ content: [{ type: "text", text: "plain text result" }], details: undefined, isError: false });
+		row.setExpanded(true);
+		assert.match(text(row), /plain text result/);
+		assert.doesNotMatch(text(row), /▀▄/);
+		const rebuilt = makeImageRow();
+		rebuilt.updateResult(imageResult);
+		assert.equal(text(rebuilt).match(/▀▄/g)?.length, 1);
+		assert.equal(seen.at(-1)?.previous, undefined, "a rebuilt row starts with a fresh downstream component slot");
+		assert.notEqual(seen.at(-1)?.state, seen[0]?.state);
+	} finally {
+		setCapabilities(capabilities);
+		await h.emit("session_shutdown");
+	}
 }));
 
 /** A third-party tool as pi-persona ships them: both hooks, the host's box, state on the row. */

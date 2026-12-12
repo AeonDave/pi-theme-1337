@@ -1,22 +1,23 @@
 # Palette design
 
-Thirteen palette names are registered, and all thirteen share Pi's strict 51-token contract. Twelve use vivid chromatic colors over deep, family-specific surfaces; the Terminator 2 HUD palette uses warm-white text on red-tinted black. Tool output remains legible body text, semantic status roles stay distinct, and no palette ships images.
+All fourteen palettes define all 56 color roles in Pi 1.10.0, including the five optional roles. Each pairs vivid text with dark surfaces, except for the Terminator 2 HUD palette, which uses warm-white text on red-tinted black. Tool output remains legible body text, semantic status roles stay distinct, and no palette ships images.
 
 ## Palette anchors
 
 | Theme | Void / panel / selection | Body / accent | Success / error / warning / highlight |
 |---|---|---|---|
-| `1337` | `#04140b` / `#0b2614` / `#123a22` | `#78ef74` / `#ffc35c` | `#4bd878` / `#ff9c78` / `#ffe55c` / `#c6ffd5` |
+| `1337` | `#04140b` / `#0b2614` / `#2d3630` | `#78ef74` / `#ffc35c` | `#4bd878` / `#ff9c78` / `#ffe55c` / `#c6ffd5` |
 | `1337-amber` | `#171009` / `#281d11` / `#3b2d19` | `#ffbd68` / `#ffdda0` | `#a6df62` / `#ff765e` / `#ffeb3b` / `#fff0c5` |
-| `1337-ice` | `#0b151d` / `#142630` / `#263b47` | `#9de4ff` / `#aff5ff` | `#71e8c0` / `#ff8c9c` / `#ffe36d` / `#d8f8ff` |
+| `1337-ice` | `#0b151d` / `#142630` / `#323a3b` | `#9de4ff` / `#aff5ff` | `#71e8c0` / `#ff8c9c` / `#ffe36d` / `#d8f8ff` |
 | `1337-cyber` | `#0b1022` / `#151c34` / `#202b43` | `#8baeff` / `#42e8ff` | `#75e6b6` / `#ff718f` / `#ffe36d` / `#dce4ff` |
 | `1337-cyberpunk-2077` | `#000000` / `#111000` / `#211c00` | `#fcee0a` / `#52c9ff` | `#ffe56b` / `#ff5364` / `#ff8a00` / `#fff09a` |
 | `1337-cyberpunk-2077-edgerunner` | `#100307` / `#1d0710` / `#2c0b18` | `#ff8995` / `#00e6e6` | `#ffd43b` / `#ff5368` / `#ff8c00` / `#ffe65a` |
 | `1337-neon` | `#170f21` / `#291b39` / `#3d2c50` | `#e589ff` / `#ff62da` | `#6bdf9a` / `#ff759b` / `#ffe36d` / `#ffe0ff` |
 | `1337-cosmos` | `#11111b` / `#1a1a30` / `#292a3e` | `#ccaaff` / `#f9e2af` | `#a6e3a1` / `#f38ba8` / `#fab387` / `#e4e9fc` |
-| `1337-poison` | `#091610` / `#14271d` / `#302439` | `#69f29a` / `#e17bff` | `#59d98a` / `#ff718f` / `#ffe36d` / `#d5ffe2` |
+| `1337-cosmic-dark` | `#02030a` / `#090d20` / `#262044` | `#b7aaff` / `#ffda80` | `#55edc4` / `#ff7098` / `#ff995e` / `#e6f2ff` |
+| `1337-poison` | `#091610` / `#14271d` / `#302439` | `#69f29a` / `#e17bff` | `#59d98a` / `#ff748f` / `#ffe36d` / `#d5ffe2` |
 | `1337-magma` | `#160d0b` / `#271711` / `#3a2319` | `#ff9876` / `#46e5df` | `#69df97` / `#ff677e` / `#ffd166` / `#ffe0c9` |
-| `1337-fallout` | `#111608` / `#202a12` / `#303d1d` | `#c8f96c` / `#e7ff72` | `#90d83e` / `#ff9a4d` / `#ffdc35` / `#f2ffd0` |
+| `1337-fallout` | `#111608` / `#202a12` / `#30372e` | `#c8f96c` / `#e7ff72` | `#90d83e` / `#ff9a4d` / `#ffdc35` / `#f2ffd0` |
 | `1337-skynet` | `#0c0304` / `#25070a` / `#451016` | `#fff1ed` / `#ff5f6b` | `#ffb8b3` / `#ff8a9d` / `#ffe5df` / `#ffd3cf` |
 | `1337-skynet-dark` | `#090103` / `#160406` / `#25080c` | `#ff817d` / `#ff5964` | `#ff9185` / `#ff69a4` / `#ffb5ad` / `#ffaba5` |
 
@@ -28,13 +29,29 @@ The Edgerunner variant takes visual direction from the Blender theme [Cyberpunk2
 
 Neon combines violet and hot pink with cyan syntax; Fallout stays yellow-lime rather than emerald. Magma pairs molten coral-orange with cyan accents on warm charcoal. Skynet follows the Terminator 2 diagnostic view: warm-white HUD text over red-tinted black footage, with crimson accents. Skynet Dark retains a red body on near-black surfaces as a separate palette. These are color interpretations of the references, not exact scene or hardware reproductions.
 
+Cosmic Dark keeps the gold star of Cosmos and deepens the background to a trace of blue. Rose keywords and cyan functions pick out the structure of code. The same colors mark inline code and links in Markdown. The extension sets the terminal tint while the palette is active on terminals that support OSC 11.
+
 ## Contrast and hierarchy
 
-`test/theme.test.ts` measures colors against intended dark surfaces. Required floors are 7:1 for body/tool output on void and pending/success/error tool panels and for user/custom message text on its associated background; 4.5:1 for dim/muted on void, panel, selection, and tool panels; 4.5:1 for syntax, diff, and status roles on their defined surfaces. The tests also enforce text/secondary/status contrast against representative untinted terminal `#1e1e1e`, separation of semantic pairs by at least 8 OKLab ΔE × 100, and luminance ordering `border < dim < muted < text` with existing tier gaps.
+Pi underlines transcript matches and inverts the current one. Matches use the accent on the panel background, with a warm highlight on the two Skynet palettes. Only the current hit gets a bright fill. The scrollbar uses the palette's border and highlight colors. Thinking levels grow brighter through `xhigh`. The `max` label switches to the accent, or to the pale highlight in Cosmos and Cosmic Dark where `xhigh` already uses gold.
 
-The twelve chromatic palettes keep an RGB channel range of at least 85 and HSL saturation of at least 60%. Skynet's warm-white body has its own HUD color checks; Skynet Dark remains covered by the red-body vividness guard. These are project identity and contrast checks, not an accessibility claim for arbitrary terminal backgrounds.
+The palette tests load each theme through the installed Pi renderer. In 256-color mode the tests measure the indices Pi actually sends to the terminal. The table shows minimum contrast across the bundled palettes on their intended surfaces.
 
-Across the thirteen current palettes, the observed minimums are 7.14:1 for body/tool output (Neon), 7.14:1 for user/custom message text (Neon), 4.58:1 for dim/muted (Cosmos), 5.19:1 for syntax (Cosmos), 5.92:1 for diff roles (Cyberpunk 2077), 4.78:1 for status roles (Neon), and 4.68:1 for secondary text against untinted `#1e1e1e` (Edgerunner). Cyberpunk 2077 measures 15.19:1 for body/tool output, 16.56:1 / 15.38:1 for user/custom message text, 5.26:1 / 9.78:1 for dim/muted, 5.66:1 for syntax, 5.92:1 for diff roles, 5.42:1 for status roles, and 5.14:1 for dim text against untinted `#1e1e1e`. Edgerunner measures 8.24:1 for body/tool output, 5.05:1 / 6.58:1 for dim/muted, 5.25:1 for syntax, 5.73:1 for status roles, and 4.68:1 for dim text against untinted `#1e1e1e`. Every palette exceeds the corresponding test floor.
+| Text or control | Truecolor | 256 colors |
+| --- | ---: | ---: |
+| Body and tool output on the page and tool panels | 7.14:1 | 5.92:1 |
+| User and custom message text on their panels | 7.14:1 | 7.55:1 |
+| Secondary text across all tested surfaces | 4.68:1 | 4.52:1 |
+| Markdown on the page and message panels | 4.68:1 | 4.52:1 |
+| Syntax on the page, messages and tool panels | 4.68:1 | 4.52:1 |
+| Diff text on the page and corresponding tool panel | 5.30:1 | 4.85:1 |
+| Status colors across all tested surfaces | 4.78:1 | 4.75:1 |
+| Transcript search text against its background | 6.11:1 | 6.75:1 |
+| Scrollbar thumb against its track | 5.49:1 | 4.58:1 |
+
+Primary text must reach 7:1 in truecolor on its intended surfaces. The minimum for other tested pairs and for indexed color is 4.5:1. The checks include an untinted dark terminal (`#1e1e1e`) alongside each palette's page background. Results depend on the terminal's actual background and color mapping.
+
+The chromatic palettes retain vivid body text. Skynet has a separate warm-white HUD check. The tests also protect the brightness order of border, dim, muted and body text, and keep status colors distinct.
 
 ## Inspiration references
 

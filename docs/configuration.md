@@ -39,9 +39,9 @@ Missing or invalid files fall back to defaults. Unknown keys and values with the
 
 ### Theme selection
 
-All thirteen palettes are available in `/settings`, and Pi persists that selection. With `PI_1337_THEME` unset, pi-1337 respects Pi's current bundled palette; a `theme` value in `config.json` seeds startup only when no bundled palette is already selected. An explicit `PI_1337_THEME` palette alias or full name pins that palette. `on` uses the current bundled choice or the default green palette; `off` leaves the current Pi theme in place while the editor redesign remains active.
+Choose any bundled palette in `/settings`. Pi remembers your choice. With `PI_1337_THEME` unset, the `theme` value in `config.json` seeds startup only when no bundled palette is already selected. An explicit `PI_1337_THEME` palette alias or full name pins that palette. `on` uses the current bundled choice or the default green palette. `off` leaves the current Pi theme in place while the editor redesign remains active.
 
-Aliases include `green`, `amber`, `ice`, `cyber`/`blue`, `cyberpunk-2077`, `cyberpunk-2077-edgerunner`, `neon`, `cosmos`, `poison`, `magma`, `fallout`, `skynet`, and `skynet-dark`. Full names such as `1337-cyberpunk-2077` also work.
+Use any [bundled name](../README.md#palettes) with or without the `1337-` prefix. For instance, `cosmic-dark` and `1337-cosmic-dark` select the same palette. The aliases `green` and `blue` select `1337` and `1337-cyber` respectively.
 
 ## Status presentation
 
@@ -86,7 +86,7 @@ For a theme file named `my-theme.json`, place optional extension settings in `my
 }
 ```
 
-Every bundled palette has a spinner profile. Cyberpunk 2077, Edgerunner, Fallout, Skynet, and Skynet Dark also opt into tinting the terminal background. Bundled palettes do not configure avatars.
+Every bundled palette has a spinner profile. Cosmic Dark, Cyberpunk 2077, Edgerunner, Fallout, Skynet, and Skynet Dark also opt into tinting the terminal background. The terminal controls opacity and blur. Bundled palettes do not configure avatars.
 
 Selecting a different palette in `/settings` loads its sidecar. After editing a sidecar in place, use `/reload`.
 

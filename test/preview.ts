@@ -226,7 +226,7 @@ function fileScene(s: Session, width: number): Lines {
 
 /** 5: Ctrl+O form of a read row and of the failed bash row. */
 function expandedScene(s: Session, width: number, failed: { args: Record<string, unknown>; text: string }): Lines {
-	const read = startCall(s, "read", { path: path("src/tool-lexicon.ts"), offset: 48, limit: 3 });
+	const read = startCall(s, "read", { path: path("packages/terminal/src/renderer/tool-lexicon.ts"), offset: 48, limit: 3 });
 	read.end([
 		"\t[\"bash\", { title: \"$\", doing: \"Running\", quiet: true }],",
 		"\t[\"read\", { title: \"Read\", doing: \"Reading\", quiet: true, tally: READ }],",
@@ -234,8 +234,10 @@ function expandedScene(s: Session, width: number, failed: { args: Record<string,
 	].join("\n"), { durationMs: 7 });
 	const bash = startCall(s, "bash", failed.args);
 	bash.end(failed.text, { isError: true, durationMs: 1900 });
+	const compact = read.row.render(Math.min(40, width));
 	for (const call of [read, bash]) call.row.setExpanded(true);
-	return [...caption(s, width, "5. expanded: a read and the failed bash"), ...rows(width, [read.row, bash.row])];
+	return [...caption(s, width, "5. reading a range in 40 columns"), ...compact,
+		...caption(s, width, "5a. expanded read and failed command"), ...rows(width, [read.row, bash.row])];
 }
 
 /** 5b: third-party renderers (as pi-persona or an MCP adapter ships them) keep their content and take the flat shell. */
@@ -303,7 +305,6 @@ function editorScene(s: Session, width: number): Lines {
 			spinnerHeight: () => s.spinner.height,
 			spinnerColumns: () => s.spinner.columns,
 			bindTui() {},
-			bindEditor() {},
 			maxWidth: options.maxWidth ?? MAX_WIDTH,
 			minMargin: MIN_MARGIN,
 		})(
@@ -454,9 +455,10 @@ function main(argv: string[]): number {
 		}
 		const pageBg = (JSON.parse(readFileSync(new URL(`${name}.json`, THEMES), "utf8")) as { export?: { pageBg?: string } }).export?.pageBg;
 		if (index > 0) out.push("");
-		// The host's assistant rows carry OSC 133 prompt-zone marks; a preview must not plant them in scrollback.
+		// Only SGR styling belongs in a preview. Drop prompt zones and the editor's
+		// private cursor markers before writing to a real terminal or a capture.
 		const paint = canvas(pageBg, width);
-		out.push(...lines.map(plain ? stripAnsi : line => paint(line.replace(/\x1b\]133;[^\x07]*\x07/g, ""))));
+		out.push(...lines.map(plain ? stripAnsi : line => paint(line.replace(/\x1b[\]_][^\x07\x1b]*(?:\x07|\x1b\\)/g, ""))));
 	}
 	process.stdout.write(`${out.join("\n")}\n`);
 	return 0;

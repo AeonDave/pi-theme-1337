@@ -36,8 +36,8 @@ type Row = {
 	 * (with the first meta rung that still fits beside it); `text` is the fallback.
 	 */
 	texts?: readonly string[];
-	/** A non-wrapping row whose END matters: when it does not fit it is cut from the left. */
-	tail?: boolean;
+	/** Preserve the latest output or the file name and range when a single row overflows. */
+	tail?: "output" | { pathPrefix: string };
 	incomplete?: boolean;
 	emphasis?: DiffSpan[];
 	highlight?: (text: string, offset: number, theme: Theme) => string | undefined;
@@ -99,15 +99,17 @@ function expandedArguments(args: Record<string, unknown>): string {
 	return safeExpandedText(json);
 }
 
-function heading(name: string, args: Record<string, unknown>, cwd: string): string {
+function heading(name: string, args: Record<string, unknown>, cwd: string): Pick<Row, "text" | "tail"> {
 	const verb = toolWords(name)?.title;
-	if (!verb) return label(name) || "Tool";
-	switch (name) {
-		case "bash": return `${verb} ${commandTitle(args.command)}`;
-		case "grep": case "find": return `${verb} “${label(args.pattern)}” in ${pathLabel(args.path, cwd)}`;
-		case "read": return `${verb} ${pathLabel(args.path, cwd)}${label(readRange(args.offset, args.limit))}`;
-		default: return `${verb} ${pathLabel(args.path, cwd)}`;
-	}
+	if (!verb) return { text: `● ${label(name) || "Tool"}` };
+	const prefix = `● ${verb} `;
+	if (name === "bash") return { text: prefix + commandTitle(args.command) };
+	const path = pathLabel(args.path, cwd);
+	if (name === "grep" || name === "find") return { text: `${prefix}“${label(args.pattern)}” in ${path}` };
+	const range = name === "read" ? label(readRange(args.offset, args.limit)) : "";
+	const text = prefix + path + range;
+	// A bounded label may not contain the actual end of an oversized argument.
+	return textOf(args.path).length > PREVIEW_CHARS ? { text } : { text, tail: { pathPrefix: prefix } };
 }
 
 /**
@@ -294,12 +296,13 @@ function* fullText(text: string, color: ThemeColor = "toolOutput"): Generator<Ro
 	if (!safe || safe.endsWith("\n")) yield { text: "", color, wrap: true };
 }
 
-function resultRows(result: ToolResult, expanded: boolean, partial: boolean, error: boolean, hint: string, headerOnly: boolean): Row[] {
+function resultRows(result: ToolResult, expanded: boolean, partial: boolean, error: boolean, hint: string, headerOnly: boolean, attachmentHint?: string): Row[] {
 	const color = error ? "error" : partial ? "accent" : "toolOutput";
 	const images = result.content.reduce((count, block) => count + Number(block.type === "image"), 0);
-	const attachments = images ? `${plural(images, "image attachment")} (display handled by host)` : "";
+	const attachments = images ? plural(images, "image attachment") : "";
 	const emptyText = error ? "Failed (no diagnostic text)" : partial ? "Running…" : "";
 	const fallback: Row = { text: `└ ${[emptyText, attachments].filter(Boolean).join(" · ") || "No text output"}`, color };
+	if (attachments && attachmentHint) fallback.meta = [attachmentHint, ""];
 	if (expanded) {
 		const rows: Row[] = [];
 		for (const text of textBlocks(result)) for (const row of fullText(text, color)) rows.push(row);
@@ -370,7 +373,7 @@ function tailRows(result: ToolResult, limit: number, color: ThemeColor, hint: st
 	if (!tail.length) return omitted ? [{ text: `└ … earlier output (${hint})`, color: "dim" }] : [fallback];
 	if (!omitted) return tail.map((text, i) => ({ text: `${i === 0 ? "└ " : "  "}${text}`, color }));
 	return [{ text: `└ … earlier output (${hint})`, color: "dim" },
-		...tail.map(text => ({ text: `  ${text}`, color, tail: endOfHugeLine }))];
+		...tail.map((text): Row => ({ text: `  ${text}`, color, ...(endOfHugeLine ? { tail: "output" } : {}) }))];
 }
 
 /**
@@ -398,10 +401,10 @@ function dropCutControlString(window: string): string {
 /** Characters of a tail row inspected when it is cut from the left: more than any terminal is wide. */
 const TAIL_SCAN = 1024;
 
-/** Keep the end of a row that does not fit: its indent, "…", then the last graphemes that do. */
-function truncateStart(text: string, room: number): string {
+/** Keep the action or indent, "…", then the last graphemes that fit. */
+function truncateStart(text: string, room: number, tail: NonNullable<Row["tail"]>): string {
 	if (visibleWidth(text) <= room) return text;
-	const indent = /^[ └]*/.exec(text)![0];
+	const indent = tail === "output" ? /^[ └]*/.exec(text)![0] : tail.pathPrefix;
 	const budget = room - visibleWidth(indent) - 1;
 	if (budget <= 0) return truncateToWidth(text, room, "…");
 	const scanned = text.length > TAIL_SCAN;
@@ -414,6 +417,11 @@ function truncateStart(text: string, room: number): string {
 		if (used + size > budget) break;
 		kept = graphemes[i] + kept;
 		used += size;
+	}
+	if (tail !== "output") {
+		// Prefer whole parent directories. Leave a long basename intact as far as it fits.
+		const slash = kept.indexOf("/");
+		if (slash > 0 && slash < kept.length - 1) kept = kept.slice(slash);
 	}
 	return `${indent}…${kept}`;
 }
@@ -609,7 +617,7 @@ export function view(theme: Theme, context: { readonly outputPad?: number }, bui
 					// Never a clipped "(expan…": no rung fits, so the title alone truncates.
 				}
 				const chunks = row.wrap ? wrap(row.text, room)
-					: [{ text: row.tail ? truncateStart(row.text, room) : truncateToWidth(row.text, room, "…"), offset: 0 }];
+					: [{ text: row.tail ? truncateStart(row.text, room, row.tail) : truncateToWidth(row.text, room, "…"), offset: 0 }];
 				for (const chunk of chunks) {
 					const highlighted = row.highlight?.(chunk.text, chunk.offset, theme);
 					output.push(indent + (highlighted !== undefined && visibleWidth(highlighted) <= room
@@ -625,6 +633,7 @@ export function view(theme: Theme, context: { readonly outputPad?: number }, bui
 /** Renderers contain presentation only; callers decide whether a tool should use them. */
 export interface ToolViewDependencies {
 	highlightCode?: (code: string, path: string) => string[];
+	shouldSuggestImagePreview?: () => boolean;
 }
 
 /**
@@ -714,6 +723,17 @@ export function countLines(text: string, untilBlank = false): number {
 	return lines;
 }
 
+function canPreviewReadSource(path: string): boolean {
+	// The companion tool opens the source path, which can differ from Pi's converted attachment.
+	const url = /^[a-z][a-z0-9+.-]*:/i.test(path) && !/^[a-z]:[\\/]/i.test(path);
+	return !url && !/^[\\/]{2}/.test(path) && /\.(png|jpe?g|gif|webp)$/i.test(path);
+}
+
+export function readImageWarning(details: unknown): Row | undefined {
+	const model = label(recordOf(details).imageUnsupportedByModel);
+	return model ? { text: `[${model} does not support images. It saw a placeholder instead.]`, color: "warning", wrap: true } : undefined;
+}
+
 export function createToolView(toolName: string, expandHint: () => string, dependencies: ToolViewDependencies = {}): ToolRenderers {
 	const quiet = toolWords(toolName)?.quiet === true;
 	return {
@@ -737,7 +757,7 @@ export function createToolView(toolName: string, expandHint: () => string, depen
 				// the first rung to go, and gone with the final result: by then it either
 				// held or the error says so.
 				const timeout = toolName === "bash" && context.isPartial ? timeoutRung(recordOf(args).timeout) : "";
-				const rows: Row[] = [{ text: `● ${heading(toolName, recordOf(args), context.cwd)}`, color: "toolTitle", dot: statusRole(context),
+				const rows: Row[] = [{ ...heading(toolName, recordOf(args), context.cwd), color: "toolTitle", dot: statusRole(context),
 					meta: timeout ? [timeout + meta[0]!, ...meta] : meta }];
 				if (context.expanded) {
 					const allArgs = recordOf(args);
@@ -755,16 +775,25 @@ export function createToolView(toolName: string, expandHint: () => string, depen
 		renderResult(result, options, theme, context) {
 			if (quiet) recordOutcome(context.state as RowState, toolName, recordOf(context.args), result,
 				!options.isPartial && !context.isPartial && !context.isError);
+			const partial = options.isPartial || context.isPartial;
+			const imageRead = toolName === "read" && result.content.some(block => block.type === "image");
+			const warning = imageRead ? readImageWarning(result.details) : undefined;
+			const compactImageRead = imageRead && !options.expanded && !partial && !context.isError;
+			const previewable = compactImageRead && canPreviewReadSource(textOf(recordOf(context.args).path));
+			const attachmentHint = compactImageRead ? () => {
+				if (!context.showImages) return " · previews hidden";
+				return previewable && dependencies.shouldSuggestImagePreview?.() ? " · preview with show_image" : "";
+			} : undefined;
 			return view(theme, context, () => {
 				const hint = label(expandHint()) || "expand";
-				const partial = options.isPartial || context.isPartial;
 				if (!partial && !context.isError && (toolName === "edit" || toolName === "write")) {
 					const rows = fileRows(toolName, recordOf(context.args), result, options.expanded, hint, dependencies.highlightCode);
 					if (rows) return rows;
 				}
-				return resultRows(result, options.expanded, partial, context.isError, hint,
-					toolWords(toolName)?.quiet === true);
-			});
+				const rows = resultRows(result, options.expanded, partial, context.isError, hint, quiet, attachmentHint?.());
+				if (warning) rows.push(warning);
+				return rows;
+			}, attachmentHint);
 		},
 	};
 }

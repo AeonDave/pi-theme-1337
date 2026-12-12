@@ -25,6 +25,7 @@ import {
 import type { Color, EditorTheme, TUI, TuiMouseEvent, TuiMouseEventResult } from "@earendil-works/pi-tui";
 import {
 	bashInputMode,
+	type BashInputMode,
 	cleanModel,
 	formatContextWindow,
 	formatElapsed,
@@ -131,8 +132,6 @@ export interface FramedEditorDeps {
 	onFrameRender?: () => void;
 	/** Hand the live TUI back so the spinner timer can request renders. */
 	bindTui: (tui: TUI) => void;
-	/** Hand the live editor back so a shortcut can copy its logical buffer. */
-	bindEditor: (editor: CustomEditor) => void;
 	maxWidth: number;
 	minMargin: number;
 }
@@ -154,13 +153,12 @@ class FramedEditor extends CustomEditor {
 			raw: string[];
 		}
 		| undefined;
-	private draftCacheDirty = true;
-	private draftLabelCache = "";
+	private draftBashMode: BashInputMode | undefined;
+	private draftLabelCache: string | undefined;
 
 	constructor(tui: TUI, theme: EditorTheme, keybindings: KeybindingsManager, private readonly deps: FramedEditorDeps) {
 		super(tui, theme, keybindings, { paddingX: 1 });
 		deps.bindTui(tui);
-		deps.bindEditor(this);
 	}
 
 	private invalidateRawRenderCache(): void {
@@ -168,21 +166,29 @@ class FramedEditor extends CustomEditor {
 	}
 
 	private invalidateDraftCache(): void {
-		this.draftCacheDirty = true;
+		this.draftBashMode = undefined;
+		this.draftLabelCache = undefined;
 	}
 
-	private getDraftLabel(): string {
-		if (!this.deps.draftTokens) return "";
-		if (!this.draftCacheDirty) return this.draftLabelCache;
-		const expandedText = this.getExpandedText();
-		const tokens = estimateTokens({
-			role: "user",
-			content: [{ type: "text", text: expandedText }],
-			timestamp: 0,
-		});
-		this.draftLabelCache = formatDraftMeter(tokens);
-		this.draftCacheDirty = false;
-		return this.draftLabelCache;
+	private draftPresentation(idle: boolean): { bash: BashInputMode; label: string } {
+		const showMeter = idle && this.deps.draftTokens;
+		if (showMeter && this.draftLabelCache === undefined) {
+			const expanded = this.getExpandedText();
+			this.draftBashMode = bashInputMode(expanded);
+			this.draftLabelCache = formatDraftMeter(estimateTokens({
+				role: "user",
+				content: [{ type: "text", text: expanded }],
+				timestamp: 0,
+			}));
+		}
+		if (this.draftBashMode === undefined) {
+			// Pi expands pastes before testing ! and !! on submit. With no meter
+			// to compute, only a marker in either prefix position needs expansion.
+			const text = this.getText().trimStart();
+			const foldedPrefix = text.startsWith("[paste #") || text.startsWith("![paste #");
+			this.draftBashMode = bashInputMode(foldedPrefix ? this.getExpandedText() : text);
+		}
+		return { bash: this.draftBashMode, label: showMeter ? this.draftLabelCache ?? "" : "" };
 	}
 
 	/** State-changing editor APIs must invalidate the raw layout cache. */
@@ -373,7 +379,7 @@ class FramedEditor extends CustomEditor {
 		// Bash mode (leading `!`): the sigil flips to a `$` so the mode is visible
 		// at the prompt itself. `!!` keeps the output out of the model's context,
 		// and the host paints that block dim instead of bashMode: so does the sigil.
-		const bash = bashInputMode(this.getText());
+		const { bash, label: draftLabel } = this.draftPresentation(!working && !waiting && !this.isShowingAutocomplete());
 		const sigil = bash === "none" ? accent("›") : theme.fg(bash === "excluded" ? "dim" : "bashMode", "$");
 
 		// The running call's label is painted over the workspace cells only, so its
@@ -400,7 +406,6 @@ class FramedEditor extends CustomEditor {
 			{ pre: ` ${text(activityLabel)}` },
 		];
 		const activityOverlay: RowCandidate[] | undefined = !activity || !activityLabel ? undefined : activity.run ? clock : [...timed, named];
-		const draftLabel = !working && !waiting && !this.isShowingAutocomplete() ? this.getDraftLabel() : "";
 		const draftOverlay: RowCandidate[] | undefined = draftLabel ? [{ pre: ` ${accent(draftLabel)}` }] : undefined;
 		const statusOverlay = activityOverlay ?? draftOverlay;
 

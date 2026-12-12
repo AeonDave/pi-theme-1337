@@ -5,7 +5,7 @@
   "vars": {
     "void": "#04140b",
     "panel": "#0b2614",
-    "selected": "#123a22",
+    "selected": "#2d3630",
     "line": "#25382d",
     "body": "#78ef74",
     "accent": "#ffc35c",
@@ -15,7 +15,7 @@
     "success": "#4bd878",
     "amber": "#ff9c78",
     "caution": "#ffe55c",
-    "userBg": "#0e301b",
+    "userBg": "#0e2f1b",
     "okBg": "#102b18",
     "errBg": "#2a1a08",
     "diff": "#55b874",
@@ -46,7 +46,11 @@
     "dim": "dim",
     "text": "body",
     "thinkingText": "quiet",
+    "scrollbarTrack": "line",
+    "scrollbarThumb": "halo",
     "selectedBg": "selected",
+    "searchMatchBg": "panel",
+    "searchMatchText": "accent",
     "userMessageBg": "panel",
     "userMessageText": "halo",
     "customMessageBg": "userBg",
@@ -62,10 +66,10 @@
     "mdLinkUrl": "quiet",
     "mdCode": "green7",
     "mdCodeBlock": "body",
-    "mdCodeBlockBorder": "line",
+    "mdCodeBlockBorder": "quiet",
     "mdQuote": "quiet",
-    "mdQuoteBorder": "line",
-    "mdHr": "line",
+    "mdQuoteBorder": "dim",
+    "mdHr": "dim",
     "mdListBullet": "accent",
     "toolDiffAdded": "success",
     "toolDiffRemoved": "amber",
@@ -85,11 +89,12 @@
     "thinkingMedium": "think4",
     "thinkingHigh": "think5",
     "thinkingXhigh": "think6",
+    "thinkingMax": "accent",
     "bashMode": "caution"
   },
   "export": {
     "pageBg": "#04140b",
     "cardBg": "#0b2614",
-    "infoBg": "#0e301b"
+    "infoBg": "#0e2f1b"
   }
 }

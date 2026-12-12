@@ -2,7 +2,7 @@
  * pi-theme-1337 — a redesign for Pi's terminal UI.
  *
  * Two parts, the way the Pi docs split it:
- *   - bundled THEMES (`themes/*.json`): palettes on one 51-token contract, the
+ *   - bundled THEMES (`themes/*.json`): palettes covering all 56 Pi color roles, the
  *     default being a yellow-green phosphor with amber accents;
  *   - an EXTENSION (this file): it re-houses Pi's editor in a centered rounded
  *     panel (see `editor.ts`) that carries the only chrome worth keeping — the
@@ -23,7 +23,7 @@
 
 import { readFileSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, resolve as resolvePath } from "node:path";
-import { copyToClipboard, getLanguageFromPath, highlightCode, keyHint, type ExtensionAPI, type ExtensionContext, type ReadonlyFooterDataProvider } from "@earendil-works/pi-coding-agent";
+import { copyToClipboard, createReadToolDefinition, getLanguageFromPath, highlightCode, keyHint, type ExtensionAPI, type ExtensionContext, type ReadonlyFooterDataProvider } from "@earendil-works/pi-coding-agent";
 import {
 	Box,
 	Container,
@@ -104,7 +104,7 @@ const MIN_MARGIN = 2;
 /** Any extension's editor factory, as the host hands it back (its root export omits the named type). */
 type HostEditorFactory = NonNullable<ReturnType<ExtensionContext["ui"]["getEditorComponent"]>>;
 
-export default function pi1337(pi: ExtensionAPI) {
+export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboard) {
 	// A fresh factory (startup or `/reload`) re-reads config.json, so an edit to
 	// the file takes effect without restarting Pi. The loader bumps its cache
 	// generation on reload, so this module is re-evaluated anyway; resetting
@@ -121,7 +121,6 @@ export default function pi1337(pi: ExtensionAPI) {
 	let timer: ReturnType<typeof setInterval> | undefined;
 	let activeTui: TUI | undefined;
 	let disposeOutOfBandRedrawGuard: (() => void) | undefined;
-	let activeEditor: { getText(): string } | undefined;
 	let footerData: ReadonlyFooterDataProvider | undefined;
 	let footerGeneration = 0;
 	let ownedFooterGeneration: number | undefined;
@@ -235,6 +234,32 @@ export default function pi1337(pi: ExtensionAPI) {
 	// changing only the resolver on toggle would leave existing rows unchanged.
 	if (polishEnabled()) {
 		const toolStateKeys = new Map<string, symbol>();
+		// Pi shares the stock renderer across read definitions; cwd only affects execution.
+		const stockReadResult = createReadToolDefinition(".").renderResult;
+		let hasShowImage: boolean | undefined;
+		let herdrConfigured: boolean | undefined;
+		const shouldSuggestImagePreview = () => {
+			const graphics = getCapabilities().images;
+			if (graphics) {
+				// Herdr hides its outer terminal. Trust an explicit Pi or environment setting.
+				if (process.env.TERM_PROGRAM?.toLowerCase() !== "herdr") return false;
+				const override = process.env.PI_IMAGE_PROTOCOL?.toLowerCase();
+				if (override === "kitty" || override === "iterm2") return false;
+			}
+			// Read each host setting at most once per synchronous paint, including history rows.
+			if (hasShowImage === undefined) {
+				try { hasShowImage = pi.getActiveTools().includes("show_image"); }
+				catch { hasShowImage = false; } // The host may be between session bindings.
+				queueMicrotask(() => { hasShowImage = herdrConfigured = undefined; });
+			}
+			if (graphics && hasShowImage && herdrConfigured === undefined) {
+				try {
+					const configured = pi.getSettings().terminal?.images;
+					herdrConfigured = configured === "kitty" || configured === "iterm2";
+				} catch { herdrConfigured = false; } // Replayed history may precede the settings binding.
+			}
+			return hasShowImage && !(graphics && herdrConfigured);
+		};
 		// Folding rides the polished lane: one registry decides which rows fold,
 		// fed by the same tool and message events the host builds its rows from.
 		if (groupsEnabled()) toolRuns = createToolRunRegistry();
@@ -259,14 +284,16 @@ export default function pi1337(pi: ExtensionAPI) {
 					imagesSupported: () => getCapabilities().images !== null }, stateKey);
 			}
 			adapterTools.add(name);
+			const preferBaselineImageResult = name === "read" && !!baseline?.renderResult && baseline.renderResult !== stockReadResult;
 			return createSwitchableToolView(createToolView(name, expandHint, {
 				highlightCode: (code, path) => {
 					const language = getLanguageFromPath(path);
 					return language ? highlightCode(code, language) : code.split("\n");
 				},
+				shouldSuggestImagePreview,
 			}), baseline,
 				() => chromeActive, { Box, Container, Text, toolName: name, expandHint,
-					imagesSupported: () => getCapabilities().images !== null, groups }, stateKey);
+					imagesSupported: () => getCapabilities().images !== null, preferBaselineImageResult, groups }, stateKey);
 		});
 	}
 
@@ -856,9 +883,6 @@ export default function pi1337(pi: ExtensionAPI) {
 					activeTui = tui;
 					paintBackground(); // editor may bind the tui before the footer factory runs
 				},
-				bindEditor: (editor) => {
-					activeEditor = editor;
-				},
 				maxWidth,
 				minMargin: MIN_MARGIN,
 			});
@@ -939,7 +963,6 @@ export default function pi1337(pi: ExtensionAPI) {
 		branchUnsub = undefined;
 		footerData = undefined;
 		activeTui = undefined;
-		activeEditor = undefined;
 		ourEditorFactory = undefined;
 		previousEditorFactory = undefined;
 		if (ctx.hasUI) restoreTheme(ctx);
@@ -1241,19 +1264,18 @@ export default function pi1337(pi: ExtensionAPI) {
 		},
 	});
 
-	// Clean-copy escape hatch: native terminal selection grabs the rendered cells
-	// (frame `│`, left padding, a newline per visual row), so it cannot yield the
-	// raw input. This shortcut copies the editor's logical buffer verbatim instead.
+	// Pi reads the current editor and expands folded paste markers. A reference
+	// to our own frame would go stale when another extension takes the slot.
 	const copyKey = copyShortcut();
 	if (copyKey) {
 		pi.registerShortcut(copyKey as KeyId, {
 			description: "pi-theme-1337: copy the input buffer as clean text (no frame glyphs)",
 			handler: async (ctx) => {
-				if (!enabled) return;
-				const text = activeEditor?.getText() ?? "";
-				if (!text) return;
+				if (!enabled || !chromeActive || !ctx.hasUI || ctx.mode !== "tui") return;
 				try {
-					await copyToClipboard(text);
+					const text = ctx.ui.getEditorText();
+					if (!text) return;
+					await writeClipboard(text);
 					ctx.ui.notify("pi-theme-1337: input copied", "info");
 				} catch {
 					/* cosmetic */

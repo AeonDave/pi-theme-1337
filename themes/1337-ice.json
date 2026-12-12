@@ -4,7 +4,7 @@
   "vars": {
     "void": "#0b151d",
     "panel": "#142630",
-    "selected": "#263b47",
+    "selected": "#323a3b",
     "line": "#2e3941",
     "body": "#9de4ff",
     "accent": "#aff5ff",
@@ -18,7 +18,7 @@
     "okBg": "#12221e",
     "errBg": "#291a1c",
     "diff": "#9de4ff",
-    "syn1": "#55b8e8",
+    "syn1": "#55b8ec",
     "syn2": "#7bd4f5",
     "syn3": "#9de4ff",
     "syn4": "#5fe0d5",
@@ -44,7 +44,11 @@
     "dim": "dim",
     "text": "body",
     "thinkingText": "quiet",
+    "scrollbarTrack": "line",
+    "scrollbarThumb": "halo",
     "selectedBg": "selected",
+    "searchMatchBg": "panel",
+    "searchMatchText": "accent",
     "userMessageBg": "panel",
     "userMessageText": "halo",
     "customMessageBg": "userBg",
@@ -83,12 +87,13 @@
     "thinkingMedium": "think4",
     "thinkingHigh": "think5",
     "thinkingXhigh": "think6",
+    "thinkingMax": "accent",
     "bashMode": "warning"
   },
   "export": {
     "pageBg": "#0b151d",
     "cardBg": "#142630",
-    "infoBg": "#263b47"
+    "infoBg": "#323a3b"
   },
   "appearance": "dark"
 }

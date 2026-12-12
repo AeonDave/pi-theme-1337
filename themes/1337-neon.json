@@ -13,7 +13,7 @@
     "warning": "#ffe36d",
     "halo": "#ffe0ff",
     "quiet": "#d58ae6",
-    "dim": "#d084e2",
+    "dim": "#c384ec",
     "userBg": "#291b39",
     "okBg": "#201a26",
     "errBg": "#311725",
@@ -44,7 +44,11 @@
     "dim": "dim",
     "text": "body",
     "thinkingText": "quiet",
+    "scrollbarTrack": "line",
+    "scrollbarThumb": "halo",
     "selectedBg": "selected",
+    "searchMatchBg": "panel",
+    "searchMatchText": "accent",
     "userMessageBg": "panel",
     "userMessageText": "halo",
     "customMessageBg": "userBg",
@@ -83,6 +87,7 @@
     "thinkingMedium": "think4",
     "thinkingHigh": "think5",
     "thinkingXhigh": "think6",
+    "thinkingMax": "accent",
     "bashMode": "warning"
   },
   "export": {
