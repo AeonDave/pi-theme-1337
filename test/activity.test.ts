@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { initTheme, type EntryRenderer, type ExtensionAPI, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
-import type { Component, TUI } from "@earendil-works/pi-tui";
+import { backgroundAnsi, parseColor, styleText, type Component, type TextStyle, type TUI } from "@earendil-works/pi-tui";
 import pi1337 from "../src/index.ts";
 import { ACTIVITY_ELAPSED_MS } from "../src/editor.ts";
 import { ACTIVITY_GRACE_MS, RUN_CLOCK_GRACE_MS } from "../src/tool-activity.ts";
@@ -23,7 +23,8 @@ async function fixture(t: TestContext, mode: "tui" | "rpc" | "json" | "print" = 
 	}));
 	if (!doomFire) writeFileSync(join(dir, "config.json"), JSON.stringify({ doomFire: false }));
 	const handlers = new Map<string, (event: Record<string, unknown>, ctx: ExtensionContext) => unknown>();
-	let toggle: (() => unknown) | undefined;
+	let commandHandler: ((args: string) => unknown) | undefined;
+	let oauth = false;
 	let editor: Component | undefined;
 	let avatar: Component | undefined;
 	let fire: Component | undefined;
@@ -42,12 +43,11 @@ async function fixture(t: TestContext, mode: "tui" | "rpc" | "json" | "print" = 
 	let invalidations = 0;
 	const model = { provider: "test", id: "test-model", reasoning: false };
 	const identity = (text: string) => text;
-	const tui = { terminal: { rows: 40, columns: 100, write() {} }, invalidate() { invalidations++; }, requestRender() { renders++; } } as unknown as TUI;
+	const terminalWrites: string[] = [];
+	const tui = { terminal: { rows: 40, columns: 100, write(text: string) { terminalWrites.push(text); } }, invalidate() { invalidations++; }, requestRender() { renders++; } } as unknown as TUI;
 	const theme = {
 		name: skinName, sourcePath, fg: (_color: string, text: string) => text,
-		style: (text: string, options: { fg?: { kind: string; r: number; g: number; b: number } }) => options.fg?.kind === "rgb"
-			? `\x1b[38;2;${options.fg.r};${options.fg.g};${options.fg.b}m${text}\x1b[39m`
-			: text,
+		style: (text: string, options: TextStyle) => styleText(text, options, "truecolor"),
 	};
 	const editorTheme = { borderColor: identity, selectList: {
 		text: identity, selectedText: identity, description: identity, selectedDescription: identity, scrollIndicator: identity,
@@ -61,7 +61,7 @@ async function fixture(t: TestContext, mode: "tui" | "rpc" | "json" | "print" = 
 	const ctx = {
 		hasUI: mode === "tui" || mode === "rpc", mode, cwd: dir, model,
 		get thinkingLevel() { thinkingReads++; return thinkingLevel; },
-		modelRegistry: { isUsingOAuth: () => false },
+		modelRegistry: { isUsingOAuth: () => oauth },
 		sessionManager: { getEntries: () => { entryReads++; return entries; }, getSessionName: () => undefined },
 		getContextUsage: () => usage, isIdle: () => idle,
 		ui: {
@@ -109,7 +109,7 @@ async function fixture(t: TestContext, mode: "tui" | "rpc" | "json" | "print" = 
 	pi1337({
 		on(name: string, handler: (event: Record<string, unknown>, ctx: ExtensionContext) => unknown) { handlers.set(name, handler); },
 		registerCommand(_name: string, command: { handler: (args: string, ctx: ExtensionContext) => unknown }) {
-			toggle = () => command.handler("", ctx);
+			commandHandler = args => command.handler(args, ctx);
 		},
 		registerShortcut() {},
 		registerToolRenderer() {},
@@ -120,6 +120,7 @@ async function fixture(t: TestContext, mode: "tui" | "rpc" | "json" | "print" = 
 	return {
 		cwd: dir,
 		setIdle(value: boolean) { idle = value; },
+		terminalWrites,
 		fire: () => fire?.render(100),
 		switchPalette(name: string) {
 			theme.name = name;
@@ -150,7 +151,9 @@ async function fixture(t: TestContext, mode: "tui" | "rpc" | "json" | "print" = 
 		text: (width = 100) => editor?.render(width).join("\n") ?? "",
 		render: (width = 100) => editor?.render(width) ?? [],
 		avatar: () => avatar?.render(100).join("\n") ?? "",
-		toggle: () => toggle?.(),
+		toggle: () => commandHandler?.(""),
+		quota: () => commandHandler?.("quota"),
+		setOAuth(value: boolean) { oauth = value; },
 		model,
 		setThinking(level: string | undefined) { thinkingLevel = level; },
 		thinkingReads: () => thinkingReads,
@@ -707,6 +710,8 @@ test("a thinking_level_select event repaints the top border with the new level, 
 
 test("Doom ignites on submission, follows live effort gradually and goes dark between runs", async (t) => {
 	t.mock.timers.enable({ apis: ["setInterval"] });
+	let now = 0;
+	t.mock.method(performance, "now", () => now);
 	const f = await fixture(t, "tui", undefined, "1337-doom");
 	f.model.reasoning = true;
 	f.setThinking("max");
@@ -747,15 +752,115 @@ test("Doom ignites on submission, follows live effort gradually and goes dark be
 	t.mock.timers.tick(6 * 90);
 	assert.equal(f.fire()?.length, 3);
 	await f.emit("agent_settled", { aborted: false });
+	assert.equal(f.fire()?.length, 3, "the last visible frame starts the fade");
+	now += 500;
+	assert.deepEqual(f.fire(), []);
+	await Promise.resolve();
 	assert.equal(f.fire(), undefined, "no static flames or reserved rows at rest");
-	t.mock.timers.tick(1000);
 	await f.emit("agent_start");
 	assert.deepEqual(f.fire(), ember, "a new submission starts cold even without an idle repaint");
 	await f.emit("agent_settled", { aborted: true });
 	assert.equal(f.fire(), undefined);
 });
 
+test("Doom cools on Pi frames after settlement without prolonging work or starting a timer", async (t) => {
+	t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+	let now = 100;
+	t.mock.method(performance, "now", () => now);
+	const f = await fixture(t, "tui", undefined, "1337-doom");
+	f.model.reasoning = true;
+	f.setThinking("max");
+	await f.emit("agent_start");
+	t.mock.timers.tick(900);
+	const lit = f.fire();
+	assert.equal(lit?.length, 5);
+	await f.emit("agent_end");
+	assert.equal(f.fire(), lit, "agent_end alone does not cool the fire");
+	const intervals = t.mock.method(globalThis, "setInterval");
+	const timeouts = t.mock.method(globalThis, "setTimeout");
+	await f.emit("agent_settled", { aborted: false });
+	assert.doesNotMatch(f.text(), SPINNER);
+	assert.match(f.avatar(), /idle/);
+	assert.equal(f.fire(), lit, "start at the last heat, not a cold frame");
+	const before = f.renders();
+	f.fire();
+	await Promise.resolve();
+	assert.equal(f.renders(), before + 1, "one request for the next Pi frame");
+	t.mock.timers.tick(1000);
+	assert.equal(f.renders(), before + 1, "the running spinner is stopped");
+	assert.deepEqual([intervals.mock.callCount(), timeouts.mock.callCount()], [0, 0]);
+	now += 240;
+	const falling = f.fire()!;
+	assert.ok(falling.length > 0 && falling.length < 5);
+	await Promise.resolve();
+	now += 200;
+	const embers = f.fire()!;
+	assert.equal(embers.length, 1, "ends on a thin bed of coals");
+	await Promise.resolve();
+	now += 60;
+	assert.deepEqual(f.fire(), [], "an expired frame takes no rows");
+	await Promise.resolve();
+	assert.equal(f.fire(), undefined, "remove the widget after painting, not inside render");
+	const done = f.renders();
+	t.mock.timers.tick(1000);
+	await Promise.resolve();
+	assert.equal(f.renders(), done);
+});
+
+test("Doom: a new run supersedes queued ember cleanup and shutdown cancels a fade", async (t) => {
+	t.mock.timers.enable({ apis: ["setInterval"] });
+	let now = 0;
+	t.mock.method(performance, "now", () => now);
+	const f = await fixture(t, "tui", undefined, "1337-doom");
+	f.model.reasoning = true;
+	f.setThinking("max");
+	await f.emit("agent_start");
+	const first = f.fire();
+	t.mock.timers.tick(1000);
+	assert.equal(f.fire()?.length, 5);
+	await f.emit("agent_settled", { aborted: false });
+	now += 1000;
+	assert.deepEqual(f.fire(), []);
+	await f.emit("agent_start"); // before the old widget's cleanup microtask
+	assert.deepEqual(f.fire(), first);
+	t.mock.timers.tick(900);
+	assert.equal(f.fire()?.length, 5);
+	await f.emit("agent_settled", { aborted: false });
+	now += 100;
+	assert.ok(f.fire()?.length);
+	await f.emit("session_shutdown");
+	assert.equal(f.fire(), undefined);
+	const renders = f.renders();
+	t.mock.timers.tick(1000);
+	await Promise.resolve();
+	assert.equal(f.renders(), renders);
+});
+
+test("Doom: an invisible flame never flashes on settlement, and switching themes cancels cooling", async (t) => {
+	t.mock.timers.enable({ apis: ["setInterval"] });
+	const f = await fixture(t, "tui", undefined, "1337-doom");
+	f.model.reasoning = true;
+	f.setThinking("high");
+	await f.emit("agent_start");
+	await f.emit("agent_settled", { aborted: false });
+	assert.equal(f.fire(), undefined, "no fade for a run shorter than its first paint");
+	await f.emit("agent_start");
+	t.mock.timers.tick(900);
+	assert.equal(f.fire()?.length, 3);
+	await f.emit("agent_settled", { aborted: false });
+	assert.ok(f.fire()?.length);
+	f.switchPalette("1337-magma");
+	await f.flushTheme();
+	assert.equal(f.fire(), undefined);
+	f.switchPalette("1337-doom");
+	await f.flushTheme();
+	assert.equal(f.fire(), undefined, "returning to Doom at rest cannot revive the fade");
+});
+
 test("Doom sums live persona work for wind but never ignites on background work alone", async (t) => {
+	let now = 0;
+	t.mock.method(performance, "now", () => now);
+	t.mock.method(Math, "random", () => 0.9); // compare runs with the same wind direction
 	t.mock.timers.enable({ apis: ["setInterval"] });
 	const f = await fixture(t, "tui", undefined, "1337-doom");
 	f.model.reasoning = true;
@@ -774,7 +879,10 @@ test("Doom sums live persona work for wind but never ignites on background work 
 		const calm = f.fire();
 		f.statuses.set(status, "agents=3");
 		await f.emit("agent_settled", { aborted: false });
-		assert.equal(f.fire(), undefined);
+		assert.equal(f.fire(), calm);
+		now += 500;
+		assert.deepEqual(f.fire(), []);
+		await Promise.resolve();
 		t.mock.timers.tick(500);
 		assert.equal(f.fire(), undefined);
 		return { gust: gust!.join(""), calm: calm!.join("") };
@@ -785,6 +893,50 @@ test("Doom sums live persona work for wind but never ignites on background work 
 	assert.ok(mixed.calm === quiet.calm, "the current dies away when work clears");
 	assert.ok(mixed.gust === (await run("agents=4")).gust, "all four kinds count equally");
 	assert.ok(quiet.gust === (await run("agents=4 unknown=1")).gust, "invalid status is calm");
+});
+
+test("Doom holds the side of uninterrupted work through pauses, effort changes and follow-ups", async (t) => {
+	t.mock.timers.enable({ apis: ["setInterval"] });
+	const f = await fixture(t, "tui", undefined, "1337-doom");
+	f.model.reasoning = true;
+	f.setThinking("max");
+	let draws = 0;
+	t.mock.method(Math, "random", () => ++draws === 1 ? 0.9 : 0.1);
+	await f.emit("agent_start");
+	const advance = () => t.mock.timers.tick(12 * 90);
+	advance();
+	assert.equal(draws, 0);
+	f.statuses.set("persona-background", "agents=2 scripts=1");
+	advance();
+	assert.equal(draws, 1);
+	f.statuses.set("persona-background", "scripts=1");
+	await f.emit("thinking_level_select", { level: "off" });
+	advance();
+	await f.emit("thinking_level_select", { level: "max" });
+	advance();
+	assert.equal(draws, 1, "effort cannot restart the wind");
+	await f.emit("ui_prompt_start");
+	await f.emit("ui_prompt_end");
+	advance();
+	await f.emit("session_before_compact");
+	await f.emit("session_compact");
+	advance();
+	assert.equal(draws, 1, "hiding the widget does not end a task");
+	assert.equal(f.fire()?.length, 5, "paint the resumed flame before settlement");
+	await f.emit("agent_settled", { aborted: false });
+	assert.ok(f.fire()?.length, "the old run is cooling, not working");
+	assert.doesNotMatch(f.text(), SPINNER);
+	await f.emit("agent_start");
+	advance();
+	assert.equal(draws, 1, "the same background script spans the follow-up");
+	assert.equal(f.fire()?.length, 5);
+	await f.emit("agent_settled", { aborted: false });
+	f.statuses.delete("persona-background");
+	f.pass();
+	f.statuses.set("persona-background", "timers=1");
+	await f.emit("agent_start");
+	advance();
+	assert.equal(draws, 2, "an observed idle gap starts a different batch");
 });
 
 test("Doom is dark during prompts, compaction and non-reasoning work", async (t) => {
@@ -812,6 +964,35 @@ test("Doom is dark during prompts, compaction and non-reasoning work", async (t)
 	await f.emit("session_before_compact");
 	assert.equal(f.fire(), undefined, "manual compaction has a spinner but no model run");
 });
+
+for (const [setting, tint] of [[undefined, "#11130f"], ["#234", "#223344"], ["off", undefined]] as const) {
+	test(`Doom fire uses the terminal tint (${setting ?? "palette"}) on switch and re-enable mid-run`, async (t) => {
+		t.mock.timers.enable({ apis: ["setInterval"] });
+		const saved = process.env.PI_1337_BG;
+		if (setting === undefined) delete process.env.PI_1337_BG;
+		else process.env.PI_1337_BG = setting;
+		t.after(() => {
+			if (saved === undefined) delete process.env.PI_1337_BG;
+			else process.env.PI_1337_BG = saved;
+		});
+		const f = await fixture(t);
+		f.model.reasoning = true;
+		f.setThinking("high");
+		await f.emit("agent_start");
+		f.switchPalette("1337-doom");
+		await f.flushTheme();
+		const check = () => {
+			const embers = f.fire()![0];
+			if (!tint) return assert.doesNotMatch(embers, /\x1b\[48;/);
+			assert.equal(f.terminalWrites.at(-1), `\x1b]11;${tint}\x07`);
+			assert.ok(embers.includes(backgroundAnsi(parseColor(tint), "truecolor")), "cold half matches the OSC 11 tint");
+		};
+		check();
+		await f.toggle();
+		await f.toggle();
+		check();
+	});
+}
 
 test("Doom fire stays with its own frame across live palette switches, toggles, displacement and shutdown", async (t) => {
 	t.mock.timers.enable({ apis: ["setInterval"] });
@@ -1726,6 +1907,65 @@ function unifiedHeaders(windows: { fiveHour?: number; week?: number; fiveHourRes
 const useModel = (f: Fixture, provider: string, api: string) => Object.assign(f.model, { provider, api });
 const response = (f: Fixture, headers: unknown, status = 200) => f.emit("after_provider_response", { status, headers });
 
+test("/theme-1337 quota distinguishes direct ChatGPT sign-in from API keys without toggling or guessing", async (t) => {
+	const f = await fixture(t);
+	useModel(f, "openai", "openai-responses");
+	f.setOAuth(true);
+	await response(f, { "x-codex-turn-state": "private", "x-ratelimit-remaining-tokens": "5000" });
+	await f.emit("provider_stream_event", {
+		provider: "openai", api: "openai-responses",
+		data: { type: "response.completed", response: { usage: { total_tokens: 12345 } } },
+	});
+	const before = f.text();
+	await f.quota();
+	const report = () => f.notices.at(-1)?.[0] ?? "";
+	assert.match(report(), /not reported.*chatgpt\.com\/settings\/usage/s);
+	assert.doesNotMatch(report(), /%|5000|private|12345/);
+	assert.equal(f.text(), before);
+	assert.equal(f.appended.length, 0);
+	await f.emit("message_end", { message: { role: "assistant", provider: "openai", stopReason: "error", errorMessage: USAGE_LIMIT_ERROR } });
+	await f.quota();
+	assert.match(report(), /limit reached.*chatgpt\.com\/settings\/usage/s);
+	assert.doesNotMatch(report(), /%|weekly limit|reset/i, "an app limit does not identify a window");
+	f.setOAuth(false);
+	await f.emit("message_end", { message: { role: "assistant", provider: "openai", stopReason: "stop" } });
+	await f.quota();
+	assert.match(report(), /not reported/);
+	assert.doesNotMatch(report(), /chatgpt|%/i);
+	// A real percentage would still be shown on this API if the response supplied it.
+	await response(f, { "x-codex-secondary-used-percent": "32", "x-codex-secondary-window-minutes": "10080" });
+	await f.quota();
+	assert.match(report(), /wk 32% used.*68% remaining/);
+	assert.match(f.text(200), /wk 32%/);
+});
+
+test("/theme-1337 quota shows both windows outside the width ladder and rechecks expiry", async (t) => {
+	t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 16) });
+	const f = await fixture(t);
+	useModel(f, "openai-codex", CODEX_API);
+	await f.emit("provider_stream_event", { provider: "openai-codex", api: CODEX_API, data: {
+		type: "codex.rate_limits", rate_limits: {
+			primary: { used_percent: 55, window_minutes: 300, reset_after_seconds: 30 },
+			secondary: { used_percent: 12, window_minutes: 10079, reset_after_seconds: 7200 },
+		},
+	} });
+	assert.doesNotMatch(f.text(24), /wk/);
+	await f.quota();
+	const report = () => f.notices.at(-1)?.[0] ?? "";
+	assert.match(report(), /5h 55% used.*45% remaining.*wk 12% used.*88% remaining/s);
+	t.mock.timers.tick(3_600_000);
+	await f.quota();
+	assert.doesNotMatch(report(), /5h/);
+	assert.match(report(), /wk 12% used.*88% remaining.*stale/);
+	useModel(f, "sub", ANTHROPIC_API);
+	await f.quota();
+	assert.doesNotMatch(report(), /%/, "never reuse a reading from the previous provider");
+	await response(f, unifiedHeaders({ week: 81 }));
+	await f.quota();
+	assert.match(report(), /wk 81% used.*19% remaining/);
+	assert.match(f.text(200), /wk 81%/, "the row still shows usage, not remaining");
+});
+
 test("quota: response headers reach the status row between the cost and the persona, per provider", async (t) => {
 	const f = await fixture(t);
 	useModel(f, "sub", ANTHROPIC_API);
@@ -1953,6 +2193,8 @@ test("PI_1337_QUOTA=off registers no response or stream handler and leaves the r
 	useModel(f, "sub", ANTHROPIC_API);
 	assert.ok(!f.handlerNames().includes("after_provider_response"));
 	assert.ok(!f.handlerNames().includes("provider_stream_event"));
+	await f.quota();
+	assert.match(f.notices.at(-1)?.[0] ?? "", /disabled/i);
 	const before = f.text(200);
 	await f.emit("message_end", { message: { role: "assistant", provider: "sub", stopReason: "error", errorMessage: USAGE_LIMIT_ERROR } });
 	await f.emit("model_select");

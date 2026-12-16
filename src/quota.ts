@@ -125,6 +125,21 @@ export interface QuotaView {
 /** Past this age a figure is `aged`, and a window with no known reset is dropped. */
 export const QUOTA_STALE_MS = 30 * 60_000;
 
+/** On demand only: never infer a plan balance from token totals or a limit error. */
+export function quotaReport(view: QuotaView | undefined, chatGPTSignIn: boolean): string {
+	const unavailable = "Subscription quota not reported.";
+	const link = chatGPTSignIn ? "\nCheck ChatGPT usage: https://chatgpt.com/settings/usage" : "";
+	try {
+		if (view?.limited) return "Usage limit reached." + link;
+		if (!view?.windows.length) return unavailable + link;
+		return view.windows.map(({ label, percent, aged }) =>
+			`${label} ${percent}% used · ${100 - percent}% remaining${aged ? " (stale)" : ""}`
+		).join("\n");
+	} catch {
+		return unavailable + link;
+	}
+}
+
 /** Joins the windows of the two-window form; the status row's own item separator. */
 export const QUOTA_SEPARATOR = " · ";
 

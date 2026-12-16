@@ -2,7 +2,8 @@
 
 ## [Unreleased]
 
-- Add `1337-doom` with sand text on olive steel, a rust-orange pulse and a text fire above the editor. It lights up only during a run, rises or falls gradually with thinking effort and bends in the wind as pi-persona background work increases. Set `PI_1337_DOOM_FIRE=off` to hide the fire.
+- Show reported usage and remaining percentages with `/theme-1337 quota`, including readings hidden by narrow frames. Direct OpenAI sign-in points to ChatGPT usage settings when percentages are unavailable.
+- Add `1337-doom` with sand text on olive steel, a rust-orange pulse and a text fire above the editor. It lights up only during a run, rises or falls gradually with thinking effort and ripples faster as pi-persona background work increases. The wind holds one randomly chosen side until the last task finishes. Gaps match the terminal tint, and the flames fade to embers when the run settles. Set `PI_1337_DOOM_FIRE=off` to hide the fire.
 
 ## [0.7.0] - 2026-12-12
 

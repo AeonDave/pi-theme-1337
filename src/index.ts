@@ -26,6 +26,7 @@ import { basename, dirname, isAbsolute, resolve as resolvePath } from "node:path
 import { copyToClipboard, createReadToolDefinition, getLanguageFromPath, highlightCode, keyHint, type ExtensionAPI, type ExtensionContext, type ReadonlyFooterDataProvider } from "@earendil-works/pi-coding-agent";
 import {
 	Box,
+	type Color,
 	Container,
 	Text,
 	getCapabilities,
@@ -34,6 +35,7 @@ import {
 	Image,
 	type ImageDimensions,
 	type ImageProtocol,
+	parseColor,
 	truncateToWidth as piTruncateToWidth,
 	type TUI,
 	visibleWidth as piVisibleWidth,
@@ -42,10 +44,10 @@ import type { KeyId } from "@earendil-works/pi-tui";
 import { avatarImageColumns, layoutAvatarRows, type AvatarFrames, type AvatarState, parseAvatar, selectAvatar } from "./avatar.ts";
 import { OSC11_RESET, osc11Set, resolveBackground, resolveBackgroundHex } from "./background.ts";
 import { activityEnabled, autoThemeEnabled, backgroundEnv, chooseStartupTheme, copyShortcut, doomFireEnabled, draftTokensEnabled, gitStatusEnabled, groupsEnabled, headerEnabled, hiddenThinkingLabel, isDisabled, maxBoxWidth, polishEnabled, quotaEnabled, resetConfigCache, statusStyle, summaryEnabled, titleEnabled } from "./config.ts";
-import { createDoomFire } from "./doom-fire.ts";
+import { createDoomFire, createDoomWind } from "./doom-fire.ts";
 import { makeFramedEditorFactory, type EditorFactory } from "./editor.ts";
 import { costTotal, formatCost, formatRunDelta, parseBackgroundStatus, parsePersonaCost, type ContextUsageLike } from "./format.ts";
-import { CODEX_RATE_LIMITS_EVENT, CODEX_STREAM_API, EMPTY_QUOTA, nextQuota, nextQuotaEvent, nextQuotaMessage, quotaView, type QuotaState, type QuotaView } from "./quota.ts";
+import { CODEX_RATE_LIMITS_EVENT, CODEX_STREAM_API, EMPTY_QUOTA, nextQuota, nextQuotaEvent, nextQuotaMessage, quotaReport, quotaView, type QuotaState, type QuotaView } from "./quota.ts";
 import { forceFullRedraw, installOutOfBandRedrawGuard, type RedrawWritable } from "./redraw-guard.ts";
 import { createRunCollector, createRunSummaryRow, RUN_SUMMARY_TYPE } from "./run-summary.ts";
 import { DEFAULT_SPINNER, parseSpinner, spinnerFrame, type SpinnerProfile } from "./spinner.ts";
@@ -131,7 +133,7 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 	let previousTheme: string | undefined;
 	let appliedTheme: string | undefined; // the palette we actually switched to (undefined = no switch to undo)
 	let chromeActive = false; // true only while the framed editor + footer are installed (tui mode)
-	let bgPainted = false; // true only while we hold an OSC 11 tint that clear() must reset
+	let paintedBackground: Color | undefined; // the OSC 11 tint we own until clear()
 	let themeConfig: ThemeConfig = {}; // pi-1337 config read from the active theme file at apply()
 	let themeDir: string | undefined; // dir of the active theme file, to resolve relative avatar images
 	let themeConfigSource: string | undefined; // sourcePath the config was read from (detects a live /settings switch)
@@ -167,7 +169,8 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 	const rowStyle = statusStyle();
 	const draftTokens = draftTokensEnabled();
 	const doomFire = doomFireEnabled();
-	let advanceFire: (() => void) | undefined;
+	let fireWidget: { step(): void; visible: boolean; settledAt?: number } | undefined;
+	let fireWind: ReturnType<typeof createDoomWind> | undefined;
 	const header = headerEnabled() ? createHeaderController({ maxWidth, minMargin: MIN_MARGIN }) : undefined;
 	const gitReader = gitStatusEnabled() ? createGitStatusReader((...args) => pi.exec(...args)) : undefined;
 	const gitStatus = gitReader ? createGitStatusCache({ read: gitReader.read, notify: () => requestRender() }) : undefined;
@@ -344,22 +347,23 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 	// `PI_1337_BG` OR the theme's `pi1337.background` (env wins). Written once per
 	// install; always reversed in clear() (unpaintBackground/OSC 111).
 	const paintBackground = (): void => {
-		if (bgPainted || !enabled || !chromeActive || !activeTui) return;
+		if (paintedBackground || !enabled || !chromeActive || !activeTui) return;
 		const bg = resolveBackground(backgroundEnv(), themeConfig.background);
 		if (!bg.enabled) return;
 		const hex = resolveBackgroundHex(bg.hex, themeConfig.pageBg);
 		if (!hex) return;
 		try {
+			const color = parseColor(hex);
 			activeTui.terminal.write(osc11Set(hex));
-			bgPainted = true;
+			paintedBackground = color;
 		} catch {
 			/* cosmetic — a terminal that rejects OSC 11 just keeps its background */
 		}
 	};
 
 	const unpaintBackground = (): void => {
-		if (!bgPainted) return;
-		bgPainted = false;
+		if (!paintedBackground) return;
+		paintedBackground = undefined;
 		try {
 			activeTui?.terminal.write(OSC11_RESET); // reset to the terminal's configured default
 		} catch {
@@ -464,21 +468,27 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 	// coordinates, suggestion indices or the editor's raw-layout cache.
 	const updateFire = (ctx: ExtensionContext, reset = false): void => {
 		if (!ctx.hasUI || ctx.mode !== "tui") return;
-		if (!doomFire || !chromeActive || displaced || !runActive || waitingForUser || compacting || ctx.ui.theme.name !== "1337-doom") {
-			if (advanceFire) ctx.ui.setWidget(FIRE_WIDGET_KEY, undefined);
-			advanceFire = undefined;
+		const mounted = doomFire && chromeActive && !displaced && ctx.ui.theme.name === "1337-doom";
+		const canShow = mounted && !waitingForUser && !compacting;
+		if (!canShow || !runActive) {
+			// The widget can pause while the same background jobs continue.
+			if (!mounted || !footerData?.getExtensionStatuses().get(BACKGROUND_STATUS_KEY)) fireWind = undefined;
+			if (canShow && !reset && fireWidget?.settledAt !== undefined) return;
+			if (fireWidget) ctx.ui.setWidget(FIRE_WIDGET_KEY, undefined);
+			fireWidget = undefined;
 			return;
 		}
 		// An agent_end followed by a retry is still the same fire. A fresh
 		// widget starts cold even if no frame was painted between two runs.
-		if (advanceFire && !reset) return;
+		if (fireWidget && fireWidget.settledAt === undefined && !reset) return;
 		ctx.ui.setWidget(FIRE_WIDGET_KEY, (tui, theme) => {
-			const fire = createDoomFire(theme, maxWidth, MIN_MARGIN);
+			fireWind ??= createDoomWind(Math.random);
+			const fire = createDoomFire(theme, maxWidth, MIN_MARGIN, fireWind, paintedBackground);
 			// pi-persona may update counts without a Pi event. Sample only on
 			// the fire's clock, never on a paint; parse just the changes.
 			let lastStatus: string | undefined;
 			let tasks = 0;
-			advanceFire = () => {
+			const step = () => {
 				const status = footerData?.getExtensionStatuses().get(BACKGROUND_STATUS_KEY);
 				if (status !== lastStatus) {
 					lastStatus = status;
@@ -487,7 +497,10 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 				}
 				fire.step(ctx.model?.reasoning === true ? cachedThinkingLevel : undefined, tasks);
 			};
-			advanceFire();
+			const widget: NonNullable<typeof fireWidget> = { step, visible: false };
+			fireWidget = widget;
+			step();
+			let queued = false;
 			return {
 				invalidate: fire.invalidate,
 				render(width) {
@@ -496,8 +509,25 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 						scheduleDisplacementCheck(ctx);
 						return [];
 					}
-					if (ctx.ui.theme.name !== "1337-doom") return [];
-					return fire.render(width, tui.terminal.rows);
+					if (widget !== fireWidget || ctx.ui.theme.name !== "1337-doom") return [];
+					const { settledAt } = widget;
+					const rows = fire.render(width, tui.terminal.rows, settledAt === undefined ? 0 : performance.now() - settledAt);
+					widget.visible = rows.length > 0;
+					// The spinner is already stopped. Ask Pi for frames only while
+					// coals remain. Never change the widget tree during a paint.
+					if (settledAt !== undefined && !queued) {
+						queued = true;
+						queueMicrotask(() => {
+							queued = false;
+							if (widget !== fireWidget) return;
+							if (widget.visible) tui.requestRender();
+							else {
+								fireWidget = undefined;
+								ctx.ui.setWidget(FIRE_WIDGET_KEY, undefined);
+							}
+						});
+					}
+					return rows;
 				},
 			};
 		}, { placement: "aboveEditor" });
@@ -658,6 +688,8 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 	const observeExtensionRender = (ctx: ExtensionContext, data?: ReadonlyFooterDataProvider): void => {
 		if (ctx.ui.theme.sourcePath !== themeConfigSource) scheduleThemeConfigRefresh(ctx);
 		if (titleOn && (desiredTitleLabel() !== titleLabel || desiredTitleBackground() !== titleBackground)) scheduleTitleRefresh(ctx);
+		// A background batch may end between turns, when there is no fire tick.
+		if (fireWind && (!fireWidget || !runActive) && !data?.getExtensionStatuses().get(BACKGROUND_STATUS_KEY)) fireWind = undefined;
 		if (data) syncPersonaCost(data);
 	};
 
@@ -725,7 +757,7 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 		const profile = themeConfig.spinner ?? DEFAULT_SPINNER;
 		timer = setInterval(() => {
 			spin = (spin + 1) % profile.frames.length;
-			advanceFire?.();
+			fireWidget?.step();
 			requestRender();
 		}, profile.intervalMs);
 	};
@@ -941,10 +973,10 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 		ctx.ui.setEditorComponent(ourEditorFactory);
 
 		chromeActive = true;
-		updateFire(ctx, true);
 		refreshGit(ctx, true);
 		startOutOfBandRedrawGuard();
 		paintBackground(); // covers a re-enable where the footer factory already ran (activeTui bound)
+		updateFire(ctx, true); // capture the same tint even on a mid-run re-enable
 		syncActivity(ctx); // restore the current run/prompt/compaction state on toggle-on
 		// Invalidate existing transcript rows: a full redraw alone does not rebuild
 		// component caches, including history created before session_start.
@@ -1023,6 +1055,7 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 
 	pi.on("session_start", (_event, ctx) => {
 		stopGit();
+		fireWind = undefined;
 		runActive = !ctx.isIdle();
 		waitingForUser = false;
 		compacting = false;
@@ -1108,6 +1141,8 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 
 	pi.on("agent_settled", (event, ctx) => {
 		refreshGit(ctx, true);
+		// Only a painted flame gets an outro. Escape and teardown stay immediate.
+		if (!event.aborted && fireWidget?.visible) fireWidget.settledAt = performance.now();
 		runActive = false;
 		compacting = false;
 		activityTracker?.clear();
@@ -1304,8 +1339,22 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 	// The toggle is namespaced separately from the bundled `1337` palette, which
 	// remains available in /settings.
 	pi.registerCommand("theme-1337", {
-		description: "Toggle the pi-theme-1337 redesign (theme + framed editor)",
-		handler: async (_args, ctx) => {
+		description: "Toggle the redesign, or use /theme-1337 quota to check subscription usage",
+		handler: async (args, ctx) => {
+			if (args.trim() === "quota") {
+				if (!ctx.hasUI || ctx.mode !== "tui") return;
+				if (!quotaOn) {
+					ctx.ui.notify("Subscription quota tracking is disabled.", "info");
+					return;
+				}
+				// Recheck expiry on demand, even if the status row is hidden or narrow.
+				refreshQuota(ctx);
+				const model = ctx.model;
+				const chatGPTSignIn = model?.provider === "openai" && model.api === "openai-responses"
+					&& ctx.modelRegistry.isUsingOAuth(model);
+				ctx.ui.notify(quotaReport(cachedQuota, chatGPTSignIn), "info");
+				return;
+			}
 			enabled = !enabled;
 			if (enabled) apply(ctx);
 			else clear(ctx);

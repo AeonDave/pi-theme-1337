@@ -53,18 +53,27 @@ At 24 terminal rows all five levels fit. The strip follows the centered editor
 up to 240 columns. To hide it, set `"doomFire": false` in the extension config
 or `PI_1337_DOOM_FIRE=off` and run `/reload`.
 
-If pi-persona reports background work, the flames sway left and right.
-Each active agent, monitor, timer and script contributes equally. Wind strength
-changes gradually and tops out at six tasks. With no valid status there is only
-the fire's natural flicker. Background work alone never lights the fire.
+The flames start upright. When pi-persona first reports background work, the
+wind picks left or right at random. It holds that side without pauses for as
+long as at least one agent, monitor, timer or script remains. Adding or removing
+tasks changes the ripple speed, not the direction or effort: one task gives
+0.75 cycles per second, six give 2, and larger counts approach 2.5.
+
+Only a return to zero lets the flames straighten, over at most 400 ms. They
+keep their natural flicker while Pi works. The next batch picks a fresh side,
+even if it starts before the flames have fully straightened. The new choice
+can be the same as the previous one.
 
 The [Doom Fire Algorithm Playground](https://github.com/filipedeschamps/doom-fire-algorithm)
 by Filipe Deschamps inspired the effect. This implementation propagates heat
 upwards with wind and cooling, packing two pixels into each terminal cell with
 Unicode blocks. Pi maps the colors to truecolor or 256 colors. No image
 protocol, network connection or extra timer is needed. The spinner advances
-the flames while Pi works. They disappear during a blocking prompt or
-compaction and as soon as the run settles, even if background jobs remain.
+the flames while Pi works. When the run settles, the spinner stops immediately.
+Over the next 480 ms the tips recede, then the last coals fade into the
+background. This uses Pi's own redraws and never delays typing or a new run.
+Interrupting, opening a blocking prompt, compacting or switching away from
+Doom clears the fire immediately.
 Run `npm run preview -- 1337-doom --width 100` to compare all five heights.
 
 ## Configure a profile
@@ -109,8 +118,8 @@ or change the mouse viewport. At extremely narrow widths, the normal bare-editor
 fallback remains available.
 
 A blocking prompt pauses motion and shows a static `?`. Manual compaction uses
-the same timer. Motion stops on settlement, disable and shutdown—not merely on
-`agent_end`, because retries and queued work may follow. A live theme change
+the same timer. The timer stops on settlement, disable and shutdown—not merely
+on `agent_end`, because retries and queued work may follow. A live theme change
 resets the frame and resumes only if work is active and no prompt is blocking.
 
 Selecting another theme through `/settings` loads its profile. After editing a

@@ -59,12 +59,13 @@ With `pi-persona`, the status row shows your active persona and the summary repo
 
 ### Doom fire
 
-![Doom demo: the prompt is clear at rest. Flames ignite, bend with background activity, then shrink as effort drops.](docs/doom-fire.gif)
+![Doom demo: the prompt is clear at rest. Flames ignite, bend with background activity, then fade to embers when the run ends.](docs/doom-fire.gif)
 
-With `1337-doom` selected, send a prompt to a reasoning model. Flames rise from embers to the selected effort, shrink gradually if you lower it, and disappear when the run ends. More active pi-persona tasks mean stronger wind. The green activity captions above are for the demo only. Set `"doomFire": false` in the extension config to keep the colors without the flames.
+With `1337-doom` selected, send a prompt to a reasoning model. Flames rise from embers to the selected effort, shrink gradually if you lower it, and fade to embers over half a second when the run ends. When the first pi-persona task starts, the flames pick a random side and keep leaning that way until the last task ends. More tasks make the flames ripple faster; fewer slow them down. The green activity captions above are for the demo only. Set `"doomFire": false` in the extension config to keep the colors without the flames.
 
 ## Use
 
+- **Check subscription usage** with `/theme-1337 quota`. It shows used and remaining percentages for reported windows, even when they don't fit in the frame. For direct ChatGPT sign-in without a quota reading it points to [ChatGPT usage](https://chatgpt.com/settings/usage).
 - **Toggle the redesign** with `/theme-1337`. To use the palettes with your own editor and footer on every launch, set `"disable": true` in the config file and select a palette in `/settings`.
 - **Keep your current Pi theme** with `PI_1337_THEME=off` and use the framed editor. To pin a particular palette across sessions, set the variable to its name, such as `1337-skynet-dark`. Leave the variable unset to choose freely in `/settings`.
 - **Copy your prompt** with `Alt+C`. The clipboard gets your original line breaks and the full text of folded pastes.

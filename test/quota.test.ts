@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
 	canonicalMinutes, EMPTY_QUOTA, isUsageLimitMessage, nextQuota, nextQuotaEvent, nextQuotaMessage, parseQuotaEvent, parseQuotaHeaders,
-	quotaFamily, quotaLabel, quotaView, QUOTA_STALE_MS,
+	quotaFamily, quotaLabel, quotaReport, quotaView, QUOTA_STALE_MS,
 	type QuotaState, type QuotaView, type QuotaWindow,
 } from "../src/quota.ts";
 
@@ -394,6 +394,7 @@ test("hostile input never throws from any entry point", () => {
 		assert.equal(nextQuotaEvent(state, hostile as never, NOW), state);
 		assert.equal(nextQuotaMessage(state, hostile, "sub", NOW), state);
 		assert.equal(quotaView(state, hostile as never, NOW), undefined);
+		assert.equal(quotaReport(hostile as never, false), "Subscription quota not reported.");
 	}
 	// A message whose fields throw, and state or arguments that are not what the types promise.
 	const message = { get role(): string { throw new Error("getter"); } };

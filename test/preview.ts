@@ -29,7 +29,7 @@ import {
 import { KeybindingsManager } from "../node_modules/@earendil-works/pi-coding-agent/dist/core/keybindings.js";
 import { loadThemeFromPath, setThemeInstance } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
 import { CustomEntryComponent } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/components/custom-entry.js";
-import { createDoomFire } from "../src/doom-fire.ts";
+import { createDoomFire, createDoomWind } from "../src/doom-fire.ts";
 import { makeFramedEditorFactory } from "../src/editor.ts";
 import { renderHeader } from "../src/header.ts";
 import { nextQuota, nextQuotaMessage, quotaView, type QuotaView } from "../src/quota.ts";
@@ -359,7 +359,7 @@ function editorScene(s: Session, width: number): Lines {
 	frame(withQuota(quota(43, 12, true)), "6j. quota, the usage limit reached: limit replaces the windows");
 	frame(withQuota(undefined), "6k. no quota known: the row as it is without one");
 	if (s.theme.name === "1337-doom") {
-		const fire = createDoomFire(s.theme, MAX_WIDTH, MIN_MARGIN);
+		const fire = createDoomFire(s.theme, MAX_WIDTH, MIN_MARGIN, createDoomWind(() => 0.75));
 		working = true;
 		runClock.start(now - 45_000);
 		for (const level of ["low", "medium", "high", "xhigh", "max"]) {
