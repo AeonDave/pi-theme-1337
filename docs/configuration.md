@@ -32,6 +32,7 @@ Missing or invalid files fall back to defaults. Unknown keys and values with the
 | `PI_1337_STATUS_STYLE` | `statusStyle` | segmented | Palette-colored text and thin chevrons. Choose `classic` for the dotted row. |
 | `PI_1337_HEADER` | `header` | on | Compact startup header with palette, workspace and command hints. `off` leaves the header alone. |
 | `PI_1337_GIT_STATUS` | `gitStatus` | on | Cached Git change counters beside the branch. `off` starts no Git process. |
+| `PI_1337_DOOM_FIRE` | `doomFire` | on | Show [effort-scaled fire](theme-motion.md#doom-fire) above the editor during runs in `1337-doom` only. Wind follows optional pi-persona background counts. `off` hides the fire without changing the spinner or palette. Read at load. |
 | `PI_1337_DRAFT_TOKENS` | `draftTokens` | off | Approximate size of long text drafts, using Pi's estimator and expanded pasted text; shown only when idle. |
 | `PI_1337_THINKING_LABEL` | `thinkingLabel` | `∴ thinking` | Set the collapsed thinking label. |
 | `PI_1337_BG` | `background` | theme | Set `on`/`auto` to use the palette background, `off` to leave the terminal unchanged, or a hex color such as `#101820`. |
@@ -86,7 +87,7 @@ For a theme file named `my-theme.json`, place optional extension settings in `my
 }
 ```
 
-Every bundled palette has a spinner profile. Cosmic Dark, Cyberpunk 2077, Edgerunner, Fallout, Skynet, and Skynet Dark also opt into tinting the terminal background. The terminal controls opacity and blur. Bundled palettes do not configure avatars.
+Every bundled palette has a spinner profile. Cosmic Dark, Cyberpunk 2077, Doom, Edgerunner, Fallout, Skynet, and Skynet Dark also opt into tinting the terminal background. The terminal controls opacity and blur. Bundled palettes do not configure avatars.
 
 Selecting a different palette in `/settings` loads its sidecar. After editing a sidecar in place, use `/reload`.
 

@@ -17,6 +17,7 @@
  * | `PI_1337_STATUS_STYLE`   | `segmented`  | Palette-colored text with thin chevrons. Use `classic` for dotted separators. |
  * | `PI_1337_HEADER`         | `on`         | Compact palette-aware startup header. |
  * | `PI_1337_GIT_STATUS`     | `on`         | Cached read-only Git change counters beside the branch. |
+ * | `PI_1337_DOOM_FIRE`      | `on`         | Effort-scaled fire above the editor in 1337-doom only. |
  * | `PI_1337_DRAFT_TOKENS`   | `off`        | Approximate long-draft size from Pi's native estimator. |
  * | `PI_1337_MAX_WIDTH`      | `100`      | Widest framed editor box, in columns; `0`/`full` removes the cap. Values below 40 are raised to 40. |
  */
@@ -58,6 +59,7 @@ export interface ConfigFileSettings {
 	header?: boolean;
 	gitStatus?: boolean;
 	draftTokens?: boolean;
+	doomFire?: boolean;
 	statusStyle?: string;
 	theme?: string;
 	thinkingLabel?: string;
@@ -115,6 +117,7 @@ export function configFileSettings(): ConfigFileSettings {
 	if (typeof src.header === "boolean") out.header = src.header;
 	if (typeof src.gitStatus === "boolean") out.gitStatus = src.gitStatus;
 	if (typeof src.draftTokens === "boolean") out.draftTokens = src.draftTokens;
+	if (typeof src.doomFire === "boolean") out.doomFire = src.doomFire;
 	if (typeof src.statusStyle === "string") out.statusStyle = src.statusStyle;
 	if (typeof src.theme === "string") out.theme = src.theme;
 	if (typeof src.thinkingLabel === "string") out.thinkingLabel = src.thinkingLabel;
@@ -141,6 +144,7 @@ export const BUNDLED_THEMES = [
 	"1337-ice",
 	"1337-poison",
 	"1337-magma",
+	"1337-doom",
 	"1337-cyber",
 	"1337-cyberpunk-2077",
 	"1337-cyberpunk-2077-edgerunner",
@@ -309,6 +313,10 @@ export function gitStatusEnabled(): boolean {
 	return onOffSetting(process.env.PI_1337_GIT_STATUS, configFileSettings().gitStatus, true);
 }
 
+export function doomFireEnabled(): boolean {
+	return onOffSetting(process.env.PI_1337_DOOM_FIRE, configFileSettings().doomFire, true);
+}
+
 /** Draft estimates are opt-in; they never alter the session's reported context. */
 export function draftTokensEnabled(): boolean {
 	return onOffSetting(process.env.PI_1337_DRAFT_TOKENS, configFileSettings().draftTokens, false);
@@ -351,6 +359,7 @@ export interface ResolvedSettings {
 	header: boolean;
 	gitStatus: boolean;
 	draftTokens: boolean;
+	doomFire: boolean;
 	statusStyle: StatusStyle;
 	autoTheme: boolean;
 	theme?: string;
@@ -374,6 +383,7 @@ export function resolveSettings(): ResolvedSettings {
 		header: headerEnabled(),
 		gitStatus: gitStatusEnabled(),
 		draftTokens: draftTokensEnabled(),
+		doomFire: doomFireEnabled(),
 		statusStyle: statusStyle(),
 		autoTheme: autoThemeEnabled(),
 		theme: process.env.PI_1337_THEME === undefined ? configPalette() : envPalette(),

@@ -13,7 +13,7 @@ import { CustomEntryComponent } from "../node_modules/@earendil-works/pi-coding-
 
 const SPINNER = /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/;
 
-async function fixture(t: TestContext, mode: "tui" | "rpc" | "json" | "print" = "tui", spinner?: { frames: string[][]; intervalMs: number; color?: string }, skinName = mode === "tui" ? "1337" : "dark") {
+async function fixture(t: TestContext, mode: "tui" | "rpc" | "json" | "print" = "tui", spinner?: { frames: string[][]; intervalMs: number; color?: string }, skinName = mode === "tui" ? "1337" : "dark", doomFire = true) {
 	const dir = mkdtempSync(join(tmpdir(), "pi1337-activity-"));
 	let sourcePath = join(dir, `${skinName}.json`);
 	writeFileSync(sourcePath, JSON.stringify({ export: { pageBg: "#000000" } }));
@@ -21,10 +21,12 @@ async function fixture(t: TestContext, mode: "tui" | "rpc" | "json" | "print" = 
 		avatar: { idle: ["idle"], working: ["working"], confused: ["compacting"], error: ["error"] },
 		...(spinner ? { spinner } : {}),
 	}));
+	if (!doomFire) writeFileSync(join(dir, "config.json"), JSON.stringify({ doomFire: false }));
 	const handlers = new Map<string, (event: Record<string, unknown>, ctx: ExtensionContext) => unknown>();
 	let toggle: (() => unknown) | undefined;
 	let editor: Component | undefined;
 	let avatar: Component | undefined;
+	let fire: Component | undefined;
 	let footer: (Component & { dispose?(): void }) | undefined;
 	let idle = true;
 	let renders = 0;
@@ -78,16 +80,27 @@ async function fixture(t: TestContext, mode: "tui" | "rpc" | "json" | "print" = 
 				editor = factory?.(tui, editorTheme, { matches: () => false });
 			},
 			getEditorComponent: () => editorFactory,
-			setWidget(_key: string, factory: (() => Component) | undefined) { avatar = factory?.(); },
+			setWidget(key: string, factory: ((tui: TUI, theme: Theme) => Component) | undefined, options: { placement: string }) {
+				if (key === "pi1337-doom-fire") {
+					if (factory) assert.equal(options.placement, "aboveEditor");
+					fire = factory?.(tui, theme as unknown as Theme);
+				} else {
+					assert.equal(key, "pi1337-avatar");
+					avatar = factory?.(tui, theme as unknown as Theme);
+				}
+			},
 		},
 	} as unknown as ExtensionContext;
-	// The fixture's own dir has no config.json, so the developer's real file
-	// cannot change the defaults these tests assert.
+	// The fixture's own state directory keeps the developer's real file out of these tests.
 	const stateDir = process.env.PI_1337_STATE_DIR;
+	const savedFire = process.env.PI_1337_DOOM_FIRE;
+	delete process.env.PI_1337_DOOM_FIRE;
 	process.env.PI_1337_STATE_DIR = dir;
 	t.after(async () => {
 		try { await handlers.get("session_shutdown")?.({ type: "session_shutdown" }, ctx); }
 		finally {
+			if (savedFire === undefined) delete process.env.PI_1337_DOOM_FIRE;
+			else process.env.PI_1337_DOOM_FIRE = savedFire;
 			if (stateDir === undefined) delete process.env.PI_1337_STATE_DIR;
 			else process.env.PI_1337_STATE_DIR = stateDir;
 			rmSync(dir, { recursive: true, force: true });
@@ -107,6 +120,12 @@ async function fixture(t: TestContext, mode: "tui" | "rpc" | "json" | "print" = 
 	return {
 		cwd: dir,
 		setIdle(value: boolean) { idle = value; },
+		fire: () => fire?.render(100),
+		switchPalette(name: string) {
+			theme.name = name;
+			theme.sourcePath = join(import.meta.dirname, "..", "themes", name + ".json");
+			footer?.render(100);
+		},
 		switchSpinner(intervalMs: number, frames = ["▲△△", "△▲△", "△△▲"]) {
 			sourcePath = join(dir, `alternate-${++spinnerSwap}.json`);
 			theme.sourcePath = sourcePath;
@@ -208,6 +227,14 @@ test("activity remains live across agent_end and compaction until Pi settles", a
 });
 
 for (const mode of ["rpc", "json", "print"] as const) {
+	test(`Doom never installs its fire widget in ${mode} mode`, async (t) => {
+		const f = await fixture(t, mode, undefined, "1337-doom");
+		f.model.reasoning = true;
+		f.setThinking("max");
+		await f.emit("agent_start");
+		assert.equal(f.fire(), undefined);
+	});
+
 	test(`${mode} lifecycle events do not change the theme or install TUI chrome`, async (t) => {
 		const f = await fixture(t, mode);
 		f.setIdle(false);
@@ -676,6 +703,172 @@ test("a thinking_level_select event repaints the top border with the new level, 
 	assert.match(top(), / test\/test-model · xhigh ──╮$/);
 	f.model.reasoning = false;
 	assert.match(top(), / test\/test-model ──╮$/, "a model that does not reason shows no level");
+});
+
+test("Doom ignites on submission, follows live effort gradually and goes dark between runs", async (t) => {
+	t.mock.timers.enable({ apis: ["setInterval"] });
+	const f = await fixture(t, "tui", undefined, "1337-doom");
+	f.model.reasoning = true;
+	f.setThinking("max");
+	await f.emit("model_select");
+	assert.equal(f.fire(), undefined, "selecting effort while composing does not light a fire");
+	await f.emit("agent_start");
+	const ember = f.fire();
+	assert.equal(ember?.length, 1);
+	assert.match(ember![0].replace(/\x1b\[[0-9;]*m/g, ""), /^ +▄+$/);
+	assert.equal(f.render().length, 4, "fire is outside the editor's mouse and suggestion rows");
+	const reads = f.thinkingReads();
+	const start = f.renders();
+	for (let i = 0; i < 10; i++) assert.equal(f.fire(), ember, "repaints cannot advance the flames");
+	t.mock.timers.tick(90); // the fixture has the default 90ms spinner
+	assert.equal(f.renders(), start + 1, "just the spinner timer");
+	assert.notDeepEqual(f.fire(), ember);
+	t.mock.timers.tick(90);
+	assert.equal(f.fire()?.length, 2);
+	t.mock.timers.tick(7 * 90);
+	assert.equal(f.fire()?.length, 5);
+	assert.equal(f.thinkingReads(), reads);
+	assert.ok(f.avatar().includes("working"), "the avatar has its own widget slot");
+	await f.emit("agent_end");
+	await f.emit("agent_start");
+	assert.equal(f.fire()?.length, 5, "a retry does not restart ignition");
+	f.setThinking("low");
+	await f.emit("thinking_level_select", { level: "low" });
+	assert.equal(f.fire()?.length, 5, "an effort change does not snap to the target");
+	for (const rows of [4, 3, 2, 1, 1]) {
+		t.mock.timers.tick(2 * 90);
+		assert.equal(f.fire()?.length, rows);
+	}
+	await f.emit("thinking_level_select", { level: "off" });
+	t.mock.timers.tick(2 * 90);
+	assert.deepEqual(f.fire(), []);
+	f.setThinking("high");
+	await f.emit("model_select");
+	t.mock.timers.tick(6 * 90);
+	assert.equal(f.fire()?.length, 3);
+	await f.emit("agent_settled", { aborted: false });
+	assert.equal(f.fire(), undefined, "no static flames or reserved rows at rest");
+	t.mock.timers.tick(1000);
+	await f.emit("agent_start");
+	assert.deepEqual(f.fire(), ember, "a new submission starts cold even without an idle repaint");
+	await f.emit("agent_settled", { aborted: true });
+	assert.equal(f.fire(), undefined);
+});
+
+test("Doom sums live persona work for wind but never ignites on background work alone", async (t) => {
+	t.mock.timers.enable({ apis: ["setInterval"] });
+	const f = await fixture(t, "tui", undefined, "1337-doom");
+	f.model.reasoning = true;
+	f.setThinking("max");
+	const status = "persona-background";
+	const run = async (value?: string) => {
+		f.statuses.delete(status);
+		await f.emit("agent_start");
+		t.mock.timers.tick(9 * 90);
+		if (value) f.statuses.set(status, value); // no Pi event; picked up on the next tick
+		t.mock.timers.tick(5 * 90);
+		const gust = f.fire();
+		assert.equal(gust?.length, 5);
+		f.statuses.delete(status);
+		t.mock.timers.tick(20 * 90);
+		const calm = f.fire();
+		f.statuses.set(status, "agents=3");
+		await f.emit("agent_settled", { aborted: false });
+		assert.equal(f.fire(), undefined);
+		t.mock.timers.tick(500);
+		assert.equal(f.fire(), undefined);
+		return { gust: gust!.join(""), calm: calm!.join("") };
+	};
+	const quiet = await run();
+	const mixed = await run("agents=1 monitors=1 timers=1 scripts=1");
+	assert.ok(mixed.gust !== quiet.gust, "a change mid-run bends the flame");
+	assert.ok(mixed.calm === quiet.calm, "the current dies away when work clears");
+	assert.ok(mixed.gust === (await run("agents=4")).gust, "all four kinds count equally");
+	assert.ok(quiet.gust === (await run("agents=4 unknown=1")).gust, "invalid status is calm");
+});
+
+test("Doom is dark during prompts, compaction and non-reasoning work", async (t) => {
+	t.mock.timers.enable({ apis: ["setInterval"] });
+	const f = await fixture(t, "tui", undefined, "1337-doom");
+	f.setThinking("high");
+	await f.emit("agent_start");
+	t.mock.timers.tick(900);
+	assert.deepEqual(f.fire(), []);
+	f.model.reasoning = true;
+	await f.emit("model_select");
+	t.mock.timers.tick(900);
+	assert.equal(f.fire()?.length, 3);
+	await f.emit("ui_prompt_start");
+	t.mock.timers.tick(900);
+	assert.equal(f.fire(), undefined);
+	await f.emit("ui_prompt_end");
+	assert.equal(f.fire()?.length, 1);
+	await f.emit("session_before_compact");
+	t.mock.timers.tick(900);
+	assert.equal(f.fire(), undefined);
+	await f.emit("session_compact");
+	assert.equal(f.fire()?.length, 1);
+	await f.emit("agent_settled", { aborted: false });
+	await f.emit("session_before_compact");
+	assert.equal(f.fire(), undefined, "manual compaction has a spinner but no model run");
+});
+
+test("Doom fire stays with its own frame across live palette switches, toggles, displacement and shutdown", async (t) => {
+	t.mock.timers.enable({ apis: ["setInterval"] });
+	const f = await fixture(t);
+	f.setIdle(false);
+	f.model.reasoning = true;
+	f.setThinking("high");
+	await f.emit("agent_start");
+	assert.equal(f.fire(), undefined);
+	f.switchPalette("1337-doom");
+	assert.equal(f.fire(), undefined, "no widget mutation during render");
+	await f.flushTheme();
+	assert.equal(f.fire()?.length, 1);
+	t.mock.timers.tick(500);
+	assert.equal(f.fire()?.length, 3);
+	f.switchPalette("1337-magma");
+	await f.flushTheme();
+	assert.equal(f.fire(), undefined);
+	f.switchPalette("1337-doom");
+	await f.flushTheme();
+	await f.toggle();
+	assert.equal(f.fire(), undefined);
+	await f.toggle();
+	assert.equal(f.fire()?.length, 1);
+	f.installEditor(foreignEditor);
+	f.pass();
+	await f.flushTheme();
+	assert.equal(f.fire(), undefined);
+	await f.emit("session_start");
+	assert.equal(f.fire()?.length, 1);
+	await f.emit("session_shutdown");
+	assert.equal(f.fire(), undefined);
+});
+
+test("Doom fire yields on the first paint if the editor is displaced after the footer", async (t) => {
+	const f = await fixture(t, "tui", undefined, "1337-doom");
+	f.model.reasoning = true;
+	f.setThinking("high");
+	await f.emit("agent_start");
+	f.installFooter();
+	await f.flushTheme();
+	assert.equal(f.fire()?.length, 1);
+	f.installEditor(foreignEditor);
+	assert.equal(f.fire()?.length, 0, "do not decorate another editor while waiting for cleanup");
+	await f.flushTheme();
+	assert.equal(f.fire(), undefined);
+	assert.equal(f.footerText(), "foreign footer");
+	assert.equal(f.text(), "foreign editor");
+});
+
+test("Doom fire can be disabled without losing the framed prompt", async (t) => {
+	const f = await fixture(t, "tui", undefined, "1337-doom", false);
+	f.model.reasoning = true;
+	f.setThinking("max");
+	await f.emit("agent_start");
+	assert.equal(f.fire(), undefined);
+	assert.match(f.text(), /test-model · max/);
 });
 
 test("no agent count ever appears, with or without pi-persona's persona-agents status", async (t) => {

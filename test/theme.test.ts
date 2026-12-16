@@ -81,6 +81,7 @@ test("the bundled palettes ship", () => {
 		"1337-cyber.json",
 		"1337-cyberpunk-2077-edgerunner.json",
 		"1337-cyberpunk-2077.json",
+		"1337-doom.json",
 		"1337-fallout.json",
 		"1337-ice.json",
 		"1337-magma.json",
@@ -113,7 +114,7 @@ test("all palettes satisfy the installed host's published top-level theme schema
 });
 
 test("bundled sidecars retain tint without shipping avatars or image assets", () => {
-	for (const name of ["1337-cosmic-dark", "1337-cyberpunk-2077", "1337-cyberpunk-2077-edgerunner", "1337-fallout", "1337-skynet", "1337-skynet-dark"]) {
+	for (const name of ["1337-cosmic-dark", "1337-cyberpunk-2077", "1337-cyberpunk-2077-edgerunner", "1337-doom", "1337-fallout", "1337-skynet", "1337-skynet-dark"]) {
 		const extra = JSON.parse(readFileSync(join(themesDir, `${name}.pi1337`), "utf8")) as { background?: string; avatar?: unknown };
 		assert.equal(extra.background, "on");
 		assert.equal(extra.avatar, undefined, `${name}: bundled themes stay image-free`);
@@ -227,6 +228,38 @@ test("Cosmic Dark keeps Cosmos's gold stars above darker blue-black surfaces", (
 	const gold = hslHue(resolveColor(cosmic, "accent"));
 	assert.ok(gold >= 35 && gold <= 55, "star-gold accent");
 	assert.ok(hueDistance(hslHue(resolveColor(cosmic, "syntaxKeyword")), hslHue(resolveColor(cosmic, "syntaxFunction"))) > 90);
+});
+
+test("Doom keeps its olive-steel, bone-sand, rust and plasma identity apart from all other palettes", () => {
+	const doom = themes.get("1337-doom.json") as Theme;
+	const voidRgb = rgbChannels(resolveColor(doom, "void"));
+	const panelRgb = rgbChannels(resolveColor(doom, "panel"));
+	for (const [name, [r, g, b]] of [["void", voidRgb], ["panel", panelRgb]] as const) {
+		assert.ok(Math.max(r, g, b) <= 64 && g >= r && r >= b, `${name} stays dark olive gunmetal`);
+	}
+	const body = resolveColor(doom, "text");
+	assert.ok(hslHue(body) >= 35 && hslHue(body) <= 55 && hslSaturation(body) >= 0.6, `body ${body} stays vivid bone/sand`);
+	const accent = resolveColor(doom, "accent");
+	const [red, green, blue] = rgbChannels(accent);
+	assert.ok(red >= 200 && red - green >= 60 && red - blue >= 60 && hslHue(accent) >= 10 && hslHue(accent) <= 30, `accent ${accent} stays rust-orange`);
+	const successHue = hslHue(resolveColor(doom, "success"));
+	assert.ok(successHue >= 65 && successHue <= 110, `success hue ${successHue.toFixed(1)} stays acid green`);
+	assert.ok(hslHue(resolveColor(doom, "syntaxFunction")) >= 245 && hslHue(resolveColor(doom, "syntaxFunction")) <= 285, "syntaxFunction stays plasma violet");
+	assert.ok(hslHue(resolveColor(doom, "syntaxType")) >= 190 && hslHue(resolveColor(doom, "syntaxType")) <= 235, "syntaxType stays steel blue");
+
+	for (const [name, other] of themes) {
+		if (other === doom) continue;
+		const bodyDelta = deltaE(body, resolveColor(other, "text"));
+		const accentDelta = deltaE(accent, resolveColor(other, "accent"));
+		const combinedDelta = Math.hypot(bodyDelta, accentDelta) / Math.SQRT2 * 100;
+		assert.ok(combinedDelta >= 12, `Doom body/accent are only ${combinedDelta.toFixed(1)} OKLab ΔE from ${name} (<12)`);
+	}
+
+	const sidecar = JSON.parse(readFileSync(join(themesDir, "1337-doom.pi1337"), "utf8"));
+	assert.deepEqual(sidecar, {
+		background: "on",
+		spinner: { frames: ["▁", "▃", "▅", "▇", "▆", "▄", "▂"], intervalMs: 100 },
+	});
 });
 
 test("Skynet follows the Termovision HUD color hierarchy", () => {

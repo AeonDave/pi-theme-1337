@@ -18,6 +18,7 @@ timer.
 | `1337-cosmic-dark` | Gold star pulse `· ⋆ ✧ ✦ ✧ ⋆` | 160 ms | 1 |
 | `1337-poison` | Half circles: `◐ ◓ ◑ ◒` | 140 ms | 1 |
 | `1337-magma` | Heat bars: `▁▃▆` | 120 ms | 3 |
+| `1337-doom` | Furnace pulse: `▁ ▃ ▅ ▇ ▆ ▄ ▂` | 100 ms | 1 |
 | `1337-fallout` | Pixel rotation: `▖ ▘ ▝ ▗` | 150 ms | 1 |
 | `1337-skynet` | Pyramid: one triangle above two | 180 ms | 3 |
 | `1337-skynet-dark` | Pyramid: one triangle above two | 180 ms | 3 |
@@ -33,6 +34,38 @@ Both Skynet profiles use the crimson `#ff5f6b` pyramid. All other profiles
 use their palette's semantic accent. Cyberpunk 2077 uses a cyan-blue accent
 (`#52c9ff`), and Edgerunner uses a cyan accent (`#00e6e6`). The explicit color
 override belongs only to the Skynet sidecars, not either theme palette.
+
+## Doom fire
+
+On `1337-doom`, the editor is clear at rest. When a run starts, a strip of
+embers appears above it. The flames grow or shrink by half a cell every 100 ms
+toward the **selected thinking level**. Try `/thinking high`, submit a prompt,
+then switch to `/thinking low` during the run. Pi only offers levels the model
+supports.
+
+| Level | low | medium | high | xhigh | max |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Rows | 1 | 2 | 3 | 4 | 5 |
+
+At `off`, `minimal`, or without a reasoning model, the target is zero. Short
+terminals cap the height; fewer than 12 terminal rows or 24 box columns hide it.
+At 24 terminal rows all five levels fit. The strip follows the centered editor
+up to 240 columns. To hide it, set `"doomFire": false` in the extension config
+or `PI_1337_DOOM_FIRE=off` and run `/reload`.
+
+If pi-persona reports background work, the flames sway left and right.
+Each active agent, monitor, timer and script contributes equally. Wind strength
+changes gradually and tops out at six tasks. With no valid status there is only
+the fire's natural flicker. Background work alone never lights the fire.
+
+The [Doom Fire Algorithm Playground](https://github.com/filipedeschamps/doom-fire-algorithm)
+by Filipe Deschamps inspired the effect. This implementation propagates heat
+upwards with wind and cooling, packing two pixels into each terminal cell with
+Unicode blocks. Pi maps the colors to truecolor or 256 colors. No image
+protocol, network connection or extra timer is needed. The spinner advances
+the flames while Pi works. They disappear during a blocking prompt or
+compaction and as soon as the run settles, even if background jobs remain.
+Run `npm run preview -- 1337-doom --width 100` to compare all five heights.
 
 ## Configure a profile
 

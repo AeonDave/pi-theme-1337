@@ -1,6 +1,6 @@
 # Palette design
 
-All fourteen palettes define all 56 color roles in Pi 1.10.0, including the five optional roles. Each pairs vivid text with dark surfaces, except for the Terminator 2 HUD palette, which uses warm-white text on red-tinted black. Tool output remains legible body text, semantic status roles stay distinct, and no palette ships images.
+All fifteen palettes define all 56 color roles in Pi 1.10.0, including the five optional roles. Each pairs vivid text with dark surfaces, except for the Terminator 2 HUD palette, which uses warm-white text on red-tinted black. Tool output remains legible body text, semantic status roles stay distinct, and no palette ships images.
 
 ## Palette anchors
 
@@ -17,6 +17,7 @@ All fourteen palettes define all 56 color roles in Pi 1.10.0, including the five
 | `1337-cosmic-dark` | `#02030a` / `#090d20` / `#262044` | `#b7aaff` / `#ffda80` | `#55edc4` / `#ff7098` / `#ff995e` / `#e6f2ff` |
 | `1337-poison` | `#091610` / `#14271d` / `#302439` | `#69f29a` / `#e17bff` | `#59d98a` / `#ff748f` / `#ffe36d` / `#d5ffe2` |
 | `1337-magma` | `#160d0b` / `#271711` / `#3a2319` | `#ff9876` / `#46e5df` | `#69df97` / `#ff677e` / `#ffd166` / `#ffe0c9` |
+| `1337-doom` | `#11130f` / `#20241b` / `#252a20` | `#ffdb78` / `#ff8b2e` | `#b8f13f` / `#ff5967` / `#ffd05a` / `#fff0bd` |
 | `1337-fallout` | `#111608` / `#202a12` / `#30372e` | `#c8f96c` / `#e7ff72` | `#90d83e` / `#ff9a4d` / `#ffdc35` / `#f2ffd0` |
 | `1337-skynet` | `#0c0304` / `#25070a` / `#451016` | `#fff1ed` / `#ff5f6b` | `#ffb8b3` / `#ff8a9d` / `#ffe5df` / `#ffd3cf` |
 | `1337-skynet-dark` | `#090103` / `#160406` / `#25080c` | `#ff817d` / `#ff5964` | `#ff9185` / `#ff69a4` / `#ffb5ad` / `#ffaba5` |
@@ -26,6 +27,8 @@ The default `1337` palette takes its visual direction from the green P39 phospho
 Cyber uses periwinkle text, electric-cyan accents, lavender keywords, and blue-indigo surfaces. The screenshots in the [Cyberpunk 2077 inspired theme post on r/S24Ultra](https://www.reddit.com/r/S24Ultra/comments/1g2krv1/cyberpunk_2077_inspired_theme/) use black fields, dominant bright yellow, and cyan-blue accents. This palette adapts that visual hierarchy with a neon-yellow body, a cyan-blue accent, and contrast-adjusted semantic roles; it is a terminal interpretation, not an exact game or phone theme reproduction.
 
 The Edgerunner variant takes visual direction from the Blender theme [Cyberpunk2077 by mamane-kabirou](https://extensions.blender.org/themes/cyberpunk2077/). The reference screenshots combine dark burgundy-red surfaces and muted red interface text with yellow labels and cyan highlights. The terminal palette interprets those color relationships with a muted red body (`#ff8995`), yellow titles (`#ffe65a`), cyan accent (`#00e6e6`), and burgundy-black surfaces; it does not reuse the Blender theme's XML.
+
+Doom pairs warm sand with cool olive steel. Unlike Magma's coral and cyan or Skynet's red HUD, it uses rust-orange for the interface, acid green for success, and violet and steel blue for functions and types. Its [fire](theme-motion.md#doom-fire) is a text widget, not a background image.
 
 Neon combines violet and hot pink with cyan syntax; Fallout stays yellow-lime rather than emerald. Magma pairs molten coral-orange with cyan accents on warm charcoal. Skynet follows the Terminator 2 diagnostic view: warm-white HUD text over red-tinted black footage, with crimson accents. Skynet Dark retains a red body on near-black surfaces as a separate palette. These are color interpretations of the references, not exact scene or hardware reproductions.
 
@@ -46,7 +49,7 @@ The palette tests load each theme through the installed Pi renderer. In 256-colo
 | Syntax on the page, messages and tool panels | 4.68:1 | 4.52:1 |
 | Diff text on the page and corresponding tool panel | 5.30:1 | 4.85:1 |
 | Status colors across all tested surfaces | 4.78:1 | 4.75:1 |
-| Transcript search text against its background | 6.11:1 | 6.75:1 |
+| Transcript search text against its background | 6.11:1 | 6.28:1 |
 | Scrollbar thumb against its track | 5.49:1 | 4.58:1 |
 
 Primary text must reach 7:1 in truecolor on its intended surfaces. The minimum for other tested pairs and for indexed color is 4.5:1. The checks include an untinted dark terminal (`#1e1e1e`) alongside each palette's page background. Results depend on the terminal's actual background and color mapping.

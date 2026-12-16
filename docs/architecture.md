@@ -31,6 +31,7 @@ Pi extension API ─> index.ts ─> editor.ts ─> frame.ts
 | `src/tool-lexicon.ts` | The one vocabulary for built-in tools: row title, status verb, tally clause. |
 | `src/tool-groups.ts` | Pure registry folding runs of settled exploration rows into one tally row. |
 | `src/diff-spans.ts` | Bounded comparison of sanitized replacement bodies. |
+| `src/doom-fire.ts` | Bounded, deterministic heat propagation and half-block rendering for Doom's above-editor widget. |
 | `src/avatar.ts`, `src/background.ts`, `src/spinner.ts` | Pure parsing/layout and value helpers for optional presentation settings. |
 | `src/redraw-guard.ts` | Pass-through stderr observation and coalesced redraw repair while active. |
 
@@ -168,14 +169,16 @@ Pi channel stay untouched, and HTML export still shows every call.
 
 While the frame is active, an empty footer captures the live branch and extension statuses. Its render hook checks editor ownership. Pi calls the footer's public `dispose()` when another extension replaces it. Disposal also schedules an ownership check, so an extension can install its editor and footer in the same turn. If the editor changed, 1337 stops its spinner and Git probes, shows Pi's working indicator and restores Pi's footer only if its own footer is still mounted. A later custom footer stays in place. Pi exposes no getter for a custom footer that was already installed when 1337 took the slot.
 
-When only the footer changes, the mounted 1337 editor observes palette switches and schedules the same post-render refresh for the tint and spinner. When the editor changes later too, the next activity transition checks ownership again. Tool rows, the theme, the terminal title and summary rows stay active when another editor takes over. The next `/theme-1337` enable or session start installs the frame again. These UI changes run in Pi's interactive TUI.
+When only the footer changes, the mounted 1337 editor observes palette switches and schedules the same post-render refresh for the tint and spinner. When the editor changes later too, the next activity transition checks ownership again. If mounted, the Doom widget also checks ownership before painting, so a replacement editor never inherits the fire. Tool rows, the theme, the terminal title and summary rows stay active when another editor takes over. The next `/theme-1337` enable or session start installs the frame again. These UI changes run in Pi's interactive TUI.
+
+Doom's `aboveEditor` widget exists only during an active run, outside blocking prompts and compaction. It starts cold, advances once immediately, then moves half a cell toward the cached thinking level on each spinner tick. Retries keep the same fire. The tick samples pi-persona's optional `persona-background` status and reparses it only on change. Its four counts set wind strength, never height or whether the widget exists. Repaints reuse the current rows; a rolling ten-sample wind history lets a resize or invalidation rebuild the same flames. Settlement, a palette switch away, editor displacement, toggle-off and shutdown remove the widget without changing any rows inside the editor.
 
 Pi owns notices, dialogs, widgets, retry indicators, compaction indicators, and other status channels. The extension keeps these host channels intact and does not replace them with a footer status row.
 
 ## Development dependencies
 
 The two Pi development packages are pinned to the installed 1.10.0 release.
-The scoped `minimatch` override applies only to the development SDK in this
+The scoped `minimatch` and `semver` overrides apply only to the development SDK in this
 checkout. Pi manages its own installed dependencies.
 Host packages remain wildcard peers for package loading; this does not promise
 support for older Pi releases. Keep the development pair and lockfile aligned.

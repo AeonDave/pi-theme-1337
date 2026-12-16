@@ -51,6 +51,7 @@ afterEach(() => {
 	delete process.env.PI_1337_HEADER;
 	delete process.env.PI_1337_GIT_STATUS;
 	delete process.env.PI_1337_DRAFT_TOKENS;
+	delete process.env.PI_1337_DOOM_FIRE;
 	delete process.env.PI_1337_STATUS_STYLE;
 	delete process.env.PI_1337_POLISH;
 	delete process.env.PI_1337_MAX_WIDTH;
@@ -140,6 +141,7 @@ test("a Pi palette choice wins over the config-file theme on reload", () => {
 	delete process.env.PI_1337_THEME;
 	assert.equal(chooseStartupTheme("1337-skynet"), "1337-skynet");
 	assert.equal(chooseStartupTheme("1337-skynet-dark"), "1337-skynet-dark");
+	assert.equal(chooseStartupTheme("1337-doom"), "1337-doom");
 	assert.equal(chooseStartupTheme("1337-cyberpunk-2077"), "1337-cyberpunk-2077");
 	assert.equal(chooseStartupTheme("1337-cyberpunk-2077-edgerunner"), "1337-cyberpunk-2077-edgerunner");
 	assert.equal(chooseStartupTheme("dark"), "1337-cyber", "config-file palette is the fallback when Pi has no bundled choice");
@@ -293,6 +295,7 @@ for (const [name, accessor, env] of [
 	["terminal title", "title", "PI_1337_TITLE"],
 	["subscription quota", "quota", "PI_1337_QUOTA"],
 	["compact header", "header", "PI_1337_HEADER"],
+	["Doom fire", "doomFire", "PI_1337_DOOM_FIRE"],
 	["git counters", "gitStatus", "PI_1337_GIT_STATUS"],
 ] as const) {
 	test(`${name} defaults on and allows file/env opt-out`, () => {

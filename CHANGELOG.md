@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Add `1337-doom` with sand text on olive steel, a rust-orange pulse and a text fire above the editor. It lights up only during a run, rises or falls gradually with thinking effort and bends in the wind as pi-persona background work increases. Set `PI_1337_DOOM_FIRE=off` to hide the fire.
+
 ## [0.7.0] - 2026-12-12
 
 - Add Cosmic Dark (`1337-cosmic-dark`), a darker companion to Cosmos with a blue-black terminal tint, rose and cyan syntax and a pulsing gold star.

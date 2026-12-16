@@ -29,6 +29,7 @@ import {
 import { KeybindingsManager } from "../node_modules/@earendil-works/pi-coding-agent/dist/core/keybindings.js";
 import { loadThemeFromPath, setThemeInstance } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
 import { CustomEntryComponent } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/components/custom-entry.js";
+import { createDoomFire } from "../src/doom-fire.ts";
 import { makeFramedEditorFactory } from "../src/editor.ts";
 import { renderHeader } from "../src/header.ts";
 import { nextQuota, nextQuotaMessage, quotaView, type QuotaView } from "../src/quota.ts";
@@ -283,10 +284,10 @@ function editorScene(s: Session, width: number): Lines {
 	const runClock = createRunClock(); // started for 6g only: the earlier frames show the tool label alone
 	let working = false;
 	const now = 70_000; // injected clock: every call below has outlived the grace period
-	const make = (options: { reasoning: boolean; persona?: string; delta?: string; maxWidth?: number; provider?: string; id?: string; quota?: QuotaView; session?: string }) => {
+	const make = (options: { reasoning: boolean; level?: string; persona?: string; delta?: string; maxWidth?: number; provider?: string; id?: string; quota?: QuotaView; session?: string }) => {
 		const editor = makeFramedEditorFactory({
 			ctx: { cwd: CWD, model: { id: options.id ?? "claude-opus-4-8", provider: options.provider ?? "anthropic", reasoning: options.reasoning }, ui: { theme: s.theme } } as unknown as ExtensionContext,
-			getThinkingLevel: () => "high",
+			getThinkingLevel: () => options.level ?? "high",
 			getPersona: () => options.persona,
 			getGitBranch: () => "feat/tool-runs",
 			getGitStatus: () => ({ staged: 2, modified: 1, untracked: 1, conflicted: 0 }),
@@ -357,6 +358,18 @@ function editorScene(s: Session, width: number): Lines {
 	frame(withQuota(quota(undefined, 85)), "6i. quota, one window above 70%: it warns and stays while detail goes");
 	frame(withQuota(quota(43, 12, true)), "6j. quota, the usage limit reached: limit replaces the windows");
 	frame(withQuota(undefined), "6k. no quota known: the row as it is without one");
+	if (s.theme.name === "1337-doom") {
+		const fire = createDoomFire(s.theme, MAX_WIDTH, MIN_MARGIN);
+		working = true;
+		runClock.start(now - 45_000);
+		for (const level of ["low", "medium", "high", "xhigh", "max"]) {
+			const editor = make({ reasoning: true, level });
+			// Each successive effort adds two half-cell ticks.
+			fire.step(level);
+			fire.step(level);
+			out.push(...caption(s, width, `6l. Doom fire: ${level}`), ...fire.render(width, 40), ...editor.render(width));
+		}
+	}
 	return out;
 }
 

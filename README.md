@@ -1,6 +1,6 @@
 # pi-theme-1337
 
-Fourteen dark palettes for Pi, from phosphor green to the blue-black of Cosmic Dark. Use them on their own or with the bundled extension, which brings the prompt, model and session status into one frame.
+Fifteen dark palettes for Pi, from phosphor green to the olive steel and fire of Doom. Use them on their own or with the bundled extension, which brings the prompt, model and session status into one frame.
 
 ![Pi running the same session in the phosphor, neon and Cyberpunk 2077 palettes, with color swatches below.](assets/banner.png)
 
@@ -52,9 +52,16 @@ With `pi-persona`, the status row shows your active persona and the summary repo
 | `1337-cosmic-dark` | Lilac text on near-black, rose and cyan syntax, and a pulsing gold star. |
 | `1337-poison` | Emerald green with orchid and cyan accents. |
 | `1337-magma` | Molten coral-orange with crisp cyan accents. |
+| `1337-doom` | Sand on dark olive steel, rust-orange accents, acid green and violet. [Fire above the prompt](docs/theme-motion.md#doom-fire) grows with thinking effort. |
 | `1337-fallout` | Yellow-lime Pip-Boy phosphor. |
 | `1337-skynet` | Warm-white Terminator HUD with red accents on red-tinted black. |
 | `1337-skynet-dark` | Deep red lettering on near-black. |
+
+### Doom fire
+
+![Doom demo: the prompt is clear at rest. Flames ignite, bend with background activity, then shrink as effort drops.](docs/doom-fire.gif)
+
+With `1337-doom` selected, send a prompt to a reasoning model. Flames rise from embers to the selected effort, shrink gradually if you lower it, and disappear when the run ends. More active pi-persona tasks mean stronger wind. The green activity captions above are for the demo only. Set `"doomFire": false` in the extension config to keep the colors without the flames.
 
 ## Use
 
