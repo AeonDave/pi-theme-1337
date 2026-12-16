@@ -1,10 +1,10 @@
 # pi-theme-1337
 
-Fifteen dark palettes for Pi, from phosphor green to the olive steel and fire of Doom. Use them on their own or with the bundled extension, which brings the prompt, model and session status into one frame.
+Fifteen dark palettes for [Pi](https://pi.dev), from phosphor green to Doom’s olive steel and orange fire. Use the colors alone or keep the bundled extension for a framed prompt, compact tool output and live session stats.
 
 ![Pi running the same session in the phosphor, neon and Cyberpunk 2077 palettes, with color swatches below.](assets/banner.png)
 
-[Install](#install) · [What it adds](#what-it-adds) · [Palettes](#palettes) · [Use](#use) · [Settings](#essential-settings)
+[Install](#install) · [Doom fire](#doom-fire) · [What it adds](#what-it-adds) · [Palettes](#palettes) · [Use](#use) · [Settings](#essential-settings)
 
 ## Install
 
@@ -14,7 +14,7 @@ Tested with Pi 1.10.0. The package requires Node.js 22.19 or later.
 pi install npm:@aeondave/pi-theme-1337
 ```
 
-Open Pi, or enter `/reload` in a running session. Choose a palette in `/settings`. Pi remembers it across reloads and restarts.
+Open Pi or enter `/reload`, then choose **Theme** in `/settings`. Pi remembers your choice. To try Doom for one launch without changing your saved palette, run `pi --use-theme 1337-doom`.
 
 To update an existing npm install, run this in your terminal, then enter `/reload` in Pi.
 
@@ -23,6 +23,16 @@ pi update --extension npm:@aeondave/pi-theme-1337
 ```
 
 You can also install from Git with `pi install git:github.com/AeonDave/pi-theme-1337`. For a local checkout, run `pi install .` in the repository. After pulling changes into that checkout, `/reload` picks them up.
+
+## Doom fire
+
+Choose **`1337-doom`** in `/settings` and send a prompt with a reasoning model. The fire starts at the prompt, rises from one row at `low` to five at `max`, then fades to embers when the run ends. At rest, the space returns to the chat.
+
+[![Doom at max effort: orange pixel flames above the framed Pi prompt, with a sample background task count in green.](docs/doom.png)](docs/doom-fire.gif)
+
+With `pi-persona`, the first background task picks a wind direction. More tasks make the flames ripple faster. They lean the same way until the last task finishes. The green count in the preview is a demo caption.
+
+[Watch the animation](docs/doom-fire.gif) · [Effort levels and motion settings](docs/theme-motion.md#doom-fire)
 
 ## What it adds
 
@@ -37,7 +47,7 @@ With `pi-persona`, the status row shows your active persona and the summary repo
 
 ## Palettes
 
-![One scripted Pi session cycling through thirteen palettes with each palette’s background tint enabled.](assets/palettes.gif)
+![The same tool calls, code diff and editor rendered in all 15 palettes, including Cosmic Dark and Doom.](assets/palettes.gif)
 
 | Theme in `/settings` | Character |
 | --- | --- |
@@ -52,20 +62,14 @@ With `pi-persona`, the status row shows your active persona and the summary repo
 | `1337-cosmic-dark` | Lilac text on near-black, rose and cyan syntax, and a pulsing gold star. |
 | `1337-poison` | Emerald green with orchid and cyan accents. |
 | `1337-magma` | Molten coral-orange with crisp cyan accents. |
-| `1337-doom` | Sand on dark olive steel, rust-orange accents, acid green and violet. [Fire above the prompt](docs/theme-motion.md#doom-fire) grows with thinking effort. |
+| `1337-doom` | Sand on dark olive steel, rust-orange accents, acid green and violet. [Animated fire](#doom-fire) follows thinking effort. |
 | `1337-fallout` | Yellow-lime Pip-Boy phosphor. |
 | `1337-skynet` | Warm-white Terminator HUD with red accents on red-tinted black. |
 | `1337-skynet-dark` | Deep red lettering on near-black. |
 
-### Doom fire
-
-![Doom demo: the prompt is clear at rest. Flames ignite, bend with background activity, then fade to embers when the run ends.](docs/doom-fire.gif)
-
-With `1337-doom` selected, send a prompt to a reasoning model. Flames rise from embers to the selected effort, shrink gradually if you lower it, and fade to embers over half a second when the run ends. When the first pi-persona task starts, the flames pick a random side and keep leaning that way until the last task ends. More tasks make the flames ripple faster; fewer slow them down. The green activity captions above are for the demo only. Set `"doomFire": false` in the extension config to keep the colors without the flames.
-
 ## Use
 
-- **Check subscription usage** with `/theme-1337 quota`. It shows used and remaining percentages for reported windows, even when they don't fit in the frame. For direct ChatGPT sign-in without a quota reading it points to [ChatGPT usage](https://chatgpt.com/settings/usage).
+- **Check subscription usage** with `/theme-1337 quota`. In the frame, `wk 81%` means 81% used. The command also shows the 19% remaining, even when the frame is too narrow. If direct ChatGPT sign-in reports no percentage, check [ChatGPT usage](https://chatgpt.com/settings/usage).
 - **Toggle the redesign** with `/theme-1337`. To use the palettes with your own editor and footer on every launch, set `"disable": true` in the config file and select a palette in `/settings`.
 - **Keep your current Pi theme** with `PI_1337_THEME=off` and use the framed editor. To pin a particular palette across sessions, set the variable to its name, such as `1337-skynet-dark`. Leave the variable unset to choose freely in `/settings`.
 - **Copy your prompt** with `Alt+C`. The clipboard gets your original line breaks and the full text of folded pastes.
@@ -81,7 +85,7 @@ Edit `~/.pi/agent/1337-theme/config.json`, then enter `/reload`. This example sw
 }
 ```
 
-The default style is `segmented`. To hide the startup header or Git counters, set `header` or `gitStatus` to `false`. Environment variables override their matching file settings. [Full configuration reference](docs/configuration.md)
+The default style is `segmented`. Set `"doomFire": false` to keep Doom’s colors without the flames. To hide the startup header or Git counters, set `header` or `gitStatus` to `false`. Environment variables override their matching file settings. [Full configuration reference](docs/configuration.md)
 
 ## Related docs
 
@@ -97,7 +101,7 @@ npm ci
 npm run typecheck
 npm test
 npm run test:parity
-npm run preview -- 1337-cosmos --width 80
+npm run preview -- 1337-doom --width 80
 ```
 
 The preview uses the package’s renderers. Pass `--all` for every palette or `--plain` for text you can diff. The parity test checks rendered widths against the pinned Pi TUI. Set `PI_TUI` to another installed `pi-tui/dist/index.js` to check that version.
