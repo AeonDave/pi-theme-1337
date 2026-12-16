@@ -32,11 +32,26 @@ Missing or invalid files fall back to defaults. Unknown keys and values with the
 | `PI_1337_STATUS_STYLE` | `statusStyle` | segmented | Palette-colored text and thin chevrons. Choose `classic` for the dotted row. |
 | `PI_1337_HEADER` | `header` | on | Compact startup header with palette, workspace and command hints. `off` leaves the header alone. |
 | `PI_1337_GIT_STATUS` | `gitStatus` | on | Cached Git change counters beside the branch. `off` starts no Git process. |
+| `PI_1337_DYNAMIC_EFFECTS` | `dynamicEffects` | on | Show [dynamic effects](theme-motion.md#dynamic-effects) above the editor in all 15 bundled palettes. `off` hides them all, even with `doomFire` on. |
 | `PI_1337_DOOM_FIRE` | `doomFire` | on | Show [effort-scaled fire](theme-motion.md#doom-fire) above the editor during runs in `1337-doom` only. Wind follows optional pi-persona background counts. `off` hides the fire without changing the spinner or palette. Read at load. |
 | `PI_1337_DRAFT_TOKENS` | `draftTokens` | off | Approximate size of long text drafts, using Pi's estimator and expanded pasted text; shown only when idle. |
 | `PI_1337_THINKING_LABEL` | `thinkingLabel` | `∴ thinking` | Set the collapsed thinking label. |
 | `PI_1337_BG` | `background` | theme | Set `on`/`auto` to use the palette background, `off` to leave the terminal unchanged, or a hex color such as `#101820`. |
 | `PI_1337_STATE_DIR` | — | `<agent-dir>/1337-theme` | Set the directory containing `config.json`. |
+
+### Dynamic effects
+
+Run `/theme-1337 settings` and choose **On** or **Off**. The first option is the
+current setting. Enter confirms, Escape cancels. A change takes effect immediately
+and saves `dynamicEffects` in the extension's `config.json`, not Pi's settings file.
+It leaves the spinner, editor and terminal tint alone. Pi's built-in `/settings`
+is where you choose the palette.
+
+Setting `PI_1337_DYNAMIC_EFFECTS` to `on` or `off` locks the choice; the command
+reports the override instead of changing the file. The separate `doomFire`
+opt-out still applies when effects are on. For manual edits or a symlinked
+config, edit the file directly and run `/reload`. The menu will not replace
+a symlink or malformed JSON.
 
 ### Theme selection
 

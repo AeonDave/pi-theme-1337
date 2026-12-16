@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { initTheme, type EntryRenderer, type ExtensionAPI, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
 import { backgroundAnsi, parseColor, styleText, type Component, type TextStyle, type TUI } from "@earendil-works/pi-tui";
 import pi1337 from "../src/index.ts";
+import { BUNDLED_THEMES } from "../src/config.ts";
 import { ACTIVITY_ELAPSED_MS } from "../src/editor.ts";
 import { ACTIVITY_GRACE_MS, RUN_CLOCK_GRACE_MS } from "../src/tool-activity.ts";
 // Not a root export; the dist path is how test/preview.ts reaches host internals too.
@@ -13,7 +14,7 @@ import { CustomEntryComponent } from "../node_modules/@earendil-works/pi-coding-
 
 const SPINNER = /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/;
 
-async function fixture(t: TestContext, mode: "tui" | "rpc" | "json" | "print" = "tui", spinner?: { frames: string[][]; intervalMs: number; color?: string }, skinName = mode === "tui" ? "1337" : "dark", doomFire = true) {
+async function fixture(t: TestContext, mode: "tui" | "rpc" | "json" | "print" = "tui", spinner?: { frames: string[][]; intervalMs: number; color?: string }, skinName = mode === "tui" ? "1337" : "dark", doomFire = true, dynamicEffects: boolean | "off" | "on" = true) {
 	const dir = mkdtempSync(join(tmpdir(), "pi1337-activity-"));
 	let sourcePath = join(dir, `${skinName}.json`);
 	writeFileSync(sourcePath, JSON.stringify({ export: { pageBg: "#000000" } }));
@@ -21,7 +22,9 @@ async function fixture(t: TestContext, mode: "tui" | "rpc" | "json" | "print" = 
 		avatar: { idle: ["idle"], working: ["working"], confused: ["compacting"], error: ["error"] },
 		...(spinner ? { spinner } : {}),
 	}));
-	if (!doomFire) writeFileSync(join(dir, "config.json"), JSON.stringify({ doomFire: false }));
+	if (!doomFire || dynamicEffects === false) writeFileSync(join(dir, "config.json"), JSON.stringify({ doomFire, dynamicEffects }));
+	const dialogs: { title: string; options: string[] }[] = [];
+	let selection: string | undefined;
 	const handlers = new Map<string, (event: Record<string, unknown>, ctx: ExtensionContext) => unknown>();
 	let commandHandler: ((args: string) => unknown) | undefined;
 	let oauth = false;
@@ -67,6 +70,7 @@ async function fixture(t: TestContext, mode: "tui" | "rpc" | "json" | "print" = 
 		ui: {
 			theme, setTheme: () => { themeChanges++; return { success: true }; },
 			setWorkingVisible(visible: boolean) { chrome.push(`working:${String(visible)}`); }, setHiddenThinkingLabel() {},
+			async select(title: string, options: string[]) { dialogs.push({ title, options }); return selection; },
 			notify(message: string, level?: string) { notices.push([message, level]); },
 			setTitle(title: string) { titles.push(title); },
 			setHeader() {},
@@ -81,7 +85,7 @@ async function fixture(t: TestContext, mode: "tui" | "rpc" | "json" | "print" = 
 			},
 			getEditorComponent: () => editorFactory,
 			setWidget(key: string, factory: ((tui: TUI, theme: Theme) => Component) | undefined, options: { placement: string }) {
-				if (key === "pi1337-doom-fire") {
+				if (key === "pi1337-dynamic-effect") {
 					if (factory) assert.equal(options.placement, "aboveEditor");
 					fire = factory?.(tui, theme as unknown as Theme);
 				} else {
@@ -93,12 +97,17 @@ async function fixture(t: TestContext, mode: "tui" | "rpc" | "json" | "print" = 
 	} as unknown as ExtensionContext;
 	// The fixture's own state directory keeps the developer's real file out of these tests.
 	const stateDir = process.env.PI_1337_STATE_DIR;
+	const savedEffects = process.env.PI_1337_DYNAMIC_EFFECTS;
+	if (typeof dynamicEffects === "string") process.env.PI_1337_DYNAMIC_EFFECTS = dynamicEffects;
+	else delete process.env.PI_1337_DYNAMIC_EFFECTS;
 	const savedFire = process.env.PI_1337_DOOM_FIRE;
 	delete process.env.PI_1337_DOOM_FIRE;
 	process.env.PI_1337_STATE_DIR = dir;
 	t.after(async () => {
 		try { await handlers.get("session_shutdown")?.({ type: "session_shutdown" }, ctx); }
 		finally {
+			if (savedEffects === undefined) delete process.env.PI_1337_DYNAMIC_EFFECTS;
+			else process.env.PI_1337_DYNAMIC_EFFECTS = savedEffects;
 			if (savedFire === undefined) delete process.env.PI_1337_DOOM_FIRE;
 			else process.env.PI_1337_DOOM_FIRE = savedFire;
 			if (stateDir === undefined) delete process.env.PI_1337_STATE_DIR;
@@ -153,6 +162,8 @@ async function fixture(t: TestContext, mode: "tui" | "rpc" | "json" | "print" = 
 		avatar: () => avatar?.render(100).join("\n") ?? "",
 		toggle: () => commandHandler?.(""),
 		quota: () => commandHandler?.("quota"),
+		dialogs,
+		settings: (answer?: string) => { selection = answer; return commandHandler?.("settings"); },
 		setOAuth(value: boolean) { oauth = value; },
 		model,
 		setThinking(level: string | undefined) { thinkingLevel = level; },
@@ -708,6 +719,142 @@ test("a thinking_level_select event repaints the top border with the new level, 
 	assert.match(top(), / test\/test-model ──╮$/, "a model that does not reason shows no level");
 });
 
+for (const name of BUNDLED_THEMES) {
+	const { spinner: { intervalMs: interval } } = JSON.parse(readFileSync(join(import.meta.dirname, "..", "themes", name + ".pi1337"), "utf8"));
+	test(`${name}: the above-editor effect follows the live spinner, effort and lifecycle`, async t => {
+		t.mock.timers.enable({ apis: ["setInterval"] });
+		let now = 0;
+		t.mock.method(performance, "now", () => now);
+		const f = await fixture(t);
+		f.switchPalette(name);
+		await f.flushTheme();
+		f.statuses.set("persona-background", "agents=2");
+		assert.equal(f.fire(), undefined, "background work alone starts nothing");
+		f.setThinking("high");
+		await f.emit("agent_start");
+		assert.deepEqual(f.fire(), [], "no effect for a non-reasoning model");
+		f.model.reasoning = true;
+		await f.emit("model_select");
+		const before = f.renders();
+		t.mock.timers.tick(interval - 1);
+		assert.deepEqual(f.fire(), []);
+		t.mock.timers.tick(1);
+		assert.equal(f.renders(), before + 1);
+		const first = f.fire();
+		assert.equal(first?.length, 1);
+		assert.equal(f.fire(), first);
+		t.mock.timers.tick(5 * interval);
+		assert.equal(f.fire()?.length, 3);
+		assert.equal(f.render().length, 4);
+		await f.emit("ui_prompt_start");
+		assert.equal(f.fire(), undefined);
+		await f.emit("ui_prompt_end");
+		assert.equal(f.fire()?.length, 1);
+		await f.emit("session_before_compact");
+		assert.equal(f.fire(), undefined);
+		await f.emit("session_compact");
+		t.mock.timers.tick(6 * interval);
+		const last = f.fire();
+		await f.emit("agent_settled", { aborted: false });
+		assert.equal(f.fire(), last);
+		now += 500;
+		assert.deepEqual(f.fire(), []);
+		await f.flushTheme();
+		assert.equal(f.fire(), undefined);
+		await f.emit("agent_start");
+		assert.equal(f.fire()?.length, 1);
+		await f.emit("agent_settled", { aborted: true });
+		assert.equal(f.fire(), undefined);
+	});
+}
+
+test("theme settings change just dynamic effects, apply live, and persist across palettes", async t => {
+	t.mock.timers.enable({ apis: ["setInterval"] });
+	const f = await fixture(t, "tui", undefined, "1337-fallout");
+	const config = join(f.cwd, "config.json");
+	f.model.reasoning = true;
+	f.setThinking("high");
+	await f.emit("agent_start");
+	assert.ok(f.fire()?.length);
+	await f.settings(undefined);
+	assert.match(f.dialogs[0].title, /Dynamic effects.*on/i);
+	assert.match(f.dialogs[0].title, /all bundled palettes/i);
+	assert.deepEqual(f.dialogs[0].options, ["On", "Off"]);
+	assert.equal(existsSync(config), false, "cancel writes nothing");
+	assert.ok(f.fire()?.length);
+	await f.settings("Off");
+	assert.equal(JSON.parse(readFileSync(config, "utf8")).dynamicEffects, false);
+	assert.equal(f.fire(), undefined);
+	assert.match(f.text(), SPINNER, "spinner is independent");
+	for (const name of BUNDLED_THEMES) {
+		f.switchPalette(name);
+		await f.flushTheme();
+		t.mock.timers.tick(1400);
+		assert.equal(f.fire(), undefined);
+		if (name.startsWith("1337-skynet")) assert.match(f.text(), /[▲△]/, "the two-row spinner remains visible");
+	}
+	await f.settings("On");
+	assert.match(f.dialogs.at(-1)!.title, /Dynamic effects.*off/i);
+	assert.equal(JSON.parse(readFileSync(config, "utf8")).dynamicEffects, true);
+	assert.equal(f.fire()?.length, 1);
+	t.mock.timers.tick(1400);
+	assert.equal(f.fire()?.length, 3);
+	f.switchPalette("1337-fallout");
+	assert.deepEqual(f.fire(), [], "no old colors before the deferred palette refresh");
+	await f.flushTheme();
+	assert.equal(f.fire()?.length, 1);
+	await f.emit("agent_settled", { aborted: false });
+	await f.settings("Off");
+	await f.flushTheme();
+	assert.equal(f.fire(), undefined, "turning off cancels an outro");
+});
+
+test("saved dynamicEffects:false disables every strip on load; doomFire remains independent", async t => {
+	const f = await fixture(t, "tui", undefined, "1337-fallout", false, false);
+	f.model.reasoning = true;
+	f.setThinking("max");
+	await f.emit("agent_start");
+	assert.equal(f.fire(), undefined);
+	await f.settings("On");
+	assert.ok(f.fire()?.length, "Doom-only opt-out doesn't hide Fallout");
+	f.switchPalette("1337-doom");
+	await f.flushTheme();
+	assert.equal(f.fire(), undefined, "global enable doesn't override an explicit doomFire:false");
+});
+
+test("a forced dynamic effect setting explains the lock without saving or toggling the frame", async t => {
+	const f = await fixture(t, "tui", undefined, "1337-doom", true, "off");
+	f.model.reasoning = true;
+	f.setThinking("high");
+	await f.emit("agent_start");
+	await f.settings("On");
+	assert.equal(f.dialogs.length, 0);
+	assert.match(f.notices.at(-1)![0], /PI_1337_DYNAMIC_EFFECTS/);
+	assert.equal(existsSync(join(f.cwd, "config.json")), false);
+	assert.equal(f.fire(), undefined);
+	assert.match(f.text(), SPINNER);
+});
+
+test("a failed settings write reports the problem and leaves the running effect unchanged", async t => {
+	const f = await fixture(t, "tui", undefined, "1337-doom");
+	f.model.reasoning = true;
+	f.setThinking("high");
+	await f.emit("agent_start");
+	const config = join(f.cwd, "config.json");
+	writeFileSync(config, "{broken");
+	await f.settings("Off");
+	assert.equal(readFileSync(config, "utf8"), "{broken");
+	assert.equal(f.notices.at(-1)?.[1], "error");
+	assert.ok(f.fire()?.length);
+});
+
+test("settings do not prompt or write files in RPC", async t => {
+	const f = await fixture(t, "rpc");
+	await f.settings("Off");
+	assert.deepEqual(f.dialogs, []);
+	assert.equal(existsSync(join(f.cwd, "config.json")), false);
+});
+
 test("Doom ignites on submission, follows live effort gradually and goes dark between runs", async (t) => {
 	t.mock.timers.enable({ apis: ["setInterval"] });
 	let now = 0;
@@ -996,7 +1143,7 @@ for (const [setting, tint] of [[undefined, "#11130f"], ["#234", "#223344"], ["of
 
 test("Doom fire stays with its own frame across live palette switches, toggles, displacement and shutdown", async (t) => {
 	t.mock.timers.enable({ apis: ["setInterval"] });
-	const f = await fixture(t);
+	const f = await fixture(t, "tui", undefined, "third-party");
 	f.setIdle(false);
 	f.model.reasoning = true;
 	f.setThinking("high");
@@ -1009,6 +1156,9 @@ test("Doom fire stays with its own frame across live palette switches, toggles, 
 	t.mock.timers.tick(500);
 	assert.equal(f.fire()?.length, 3);
 	f.switchPalette("1337-magma");
+	await f.flushTheme();
+	assert.equal(f.fire()?.length, 1, "the switch starts the lava strip at its first frame");
+	f.switchPalette("third-party");
 	await f.flushTheme();
 	assert.equal(f.fire(), undefined);
 	f.switchPalette("1337-doom");

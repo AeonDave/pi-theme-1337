@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Add Geiger glow to Fallout and short chromatic glitches to both Cyberpunk palettes. Like Doom fire, they follow thinking effort and optional background work.
+- Add motion effects to the other eleven bundled palettes, with background work speeding their motion without adding rows.
+- Add `/theme-1337 settings` to save a single **Dynamic effects** preference for all 15 palettes. Use `"dynamicEffects": false` or `PI_1337_DYNAMIC_EFFECTS=off` to hide the strips without disabling the spinner.
+
 ## [0.8.0] - 2026-12-16
 
 - Add `1337-doom`, the fifteenth palette, with sand text on olive steel, rust-orange accents and animated fire above the prompt. Flames grow with thinking effort and fade to embers when the run ends. Use `PI_1337_DOOM_FIRE=off` or `"doomFire": false` to keep just the colors.

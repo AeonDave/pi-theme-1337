@@ -35,6 +35,40 @@ use their palette's semantic accent. Cyberpunk 2077 uses a cyan-blue accent
 (`#52c9ff`), and Edgerunner uses a cyan accent (`#00e6e6`). The explicit color
 override belongs only to the Skynet sidecars, not either theme palette.
 
+## Dynamic effects
+
+All 15 bundled palettes add a strip above the editor while a reasoning model works.
+Use `/theme-1337 settings` → **Off** to hide all strips without changing
+the spinner. The [saved preference](configuration.md#dynamic-effects) also
+accepts `"dynamicEffects": false` or `PI_1337_DYNAMIC_EFFECTS=off`.
+
+| Palette | Signal | More background work |
+| --- | --- | --- |
+| `1337` | Phosphor rain: falling green streaks. | Faster motion |
+| `1337-amber` | Amber pulse: travelling oscilloscope pulse. | Faster motion |
+| `1337-ice` | Aurora: turquoise blue light curtains. | Faster motion |
+| `1337-cyber` | Data stream: opposing blue/cyan packets. | Faster motion |
+| `1337-neon` | Synthwave: crossing pink/cyan waves. | Faster motion |
+| `1337-cosmos` | Meteor shower: gold/lilac shooting stars. | Faster motion |
+| `1337-cosmic-dark` | Starfield: twinkling stars. | Faster motion |
+| `1337-poison` | Toxic mist: green with orchid pockets. | Faster motion |
+| `1337-magma` | Lava flow: glowing molten orange pools. | Faster motion |
+| `1337-skynet` | Red scanner: one red sweep with bright core and trail. | Faster motion |
+| `1337-skynet-dark` | Twin scanner: opposing red sweeps. | Faster motion |
+| `1337-doom` | [Doom fire](#doom-fire) | Faster wind ripples |
+| `1337-fallout` | Geiger glow: lime strikes linger like phosphor. Brighter hits send out rings. | More frequent strikes |
+| `1337-cyberpunk-2077` | Chroma tear: bursts split a moving yellow trace into cyan and magenta bands. | More frequent bursts |
+| `1337-cyberpunk-2077-edgerunner` | Neural overload: a red trace splits into cyan and yellow bands. | More frequent bursts |
+
+Each strip uses its spinner's clock and the same effort and size limits as
+Doom below. Background counts come from pi-persona if present; they never start
+a strip or add rows on their own. At settlement the strips fade; the Cyberpunk
+bands also realign and dim. Aborting, opening a blocking prompt, compacting or switching away clears
+the effect immediately. The text, cursor and editor borders never glitch.
+
+Try `npm run preview -- 1337-fallout 1337-cyberpunk-2077 1337-cyberpunk-2077-edgerunner`
+to see snapshots at all five heights.
+
 ## Doom fire
 
 On `1337-doom`, the editor is clear at rest. When a run starts, a strip of

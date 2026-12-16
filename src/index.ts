@@ -43,8 +43,9 @@ import {
 import type { KeyId } from "@earendil-works/pi-tui";
 import { avatarImageColumns, layoutAvatarRows, type AvatarFrames, type AvatarState, parseAvatar, selectAvatar } from "./avatar.ts";
 import { OSC11_RESET, osc11Set, resolveBackground, resolveBackgroundHex } from "./background.ts";
-import { activityEnabled, autoThemeEnabled, backgroundEnv, chooseStartupTheme, copyShortcut, doomFireEnabled, draftTokensEnabled, gitStatusEnabled, groupsEnabled, headerEnabled, hiddenThinkingLabel, isDisabled, maxBoxWidth, polishEnabled, quotaEnabled, resetConfigCache, statusStyle, summaryEnabled, titleEnabled } from "./config.ts";
-import { createDoomFire, createDoomWind } from "./doom-fire.ts";
+import { activityEnabled, autoThemeEnabled, backgroundEnv, chooseStartupTheme, copyShortcut, doomFireEnabled, draftTokensEnabled, dynamicEffectsEnabled, dynamicEffectsOverride, gitStatusEnabled, groupsEnabled, headerEnabled, hiddenThinkingLabel, isDisabled, maxBoxWidth, polishEnabled, quotaEnabled, resetConfigCache, saveDynamicEffects, statusStyle, summaryEnabled, titleEnabled } from "./config.ts";
+import { createDoomWind } from "./doom-fire.ts";
+import { createDynamicEffect, effectForTheme } from "./dynamic-effects.ts";
 import { makeFramedEditorFactory, type EditorFactory } from "./editor.ts";
 import { costTotal, formatCost, formatRunDelta, parseBackgroundStatus, parsePersonaCost, type ContextUsageLike } from "./format.ts";
 import { CODEX_RATE_LIMITS_EVENT, CODEX_STREAM_API, EMPTY_QUOTA, nextQuota, nextQuotaEvent, nextQuotaMessage, quotaReport, quotaView, type QuotaState, type QuotaView } from "./quota.ts";
@@ -74,7 +75,7 @@ useTerminalMetrics({
 	truncateToWidth: (text, max, ellipsis = "…") => piTruncateToWidth(text, max, ellipsis),
 });
 
-const FIRE_WIDGET_KEY = "pi1337-doom-fire";
+const EFFECT_WIDGET_KEY = "pi1337-dynamic-effect";
 const AVATAR_WIDGET_KEY = "pi1337-avatar";
 const AVATAR_COLS = 18; // max width of the avatar image, in terminal columns
 const AVATAR_ROWS = 10; // max height of the avatar image, in terminal rows
@@ -169,7 +170,8 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 	const rowStyle = statusStyle();
 	const draftTokens = draftTokensEnabled();
 	const doomFire = doomFireEnabled();
-	let fireWidget: { step(): void; visible: boolean; settledAt?: number } | undefined;
+	let dynamicEffects = dynamicEffectsEnabled();
+	let effectWidget: { step(): void; visible: boolean; settledAt?: number } | undefined;
 	let fireWind: ReturnType<typeof createDoomWind> | undefined;
 	const header = headerEnabled() ? createHeaderController({ maxWidth, minMargin: MIN_MARGIN }) : undefined;
 	const gitReader = gitStatusEnabled() ? createGitStatusReader((...args) => pi.exec(...args)) : undefined;
@@ -466,26 +468,30 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 
 	// Text widget, not part of the editor: its height never enters Pi's mouse
 	// coordinates, suggestion indices or the editor's raw-layout cache.
-	const updateFire = (ctx: ExtensionContext, reset = false): void => {
+	const updateEffect = (ctx: ExtensionContext, reset = false): void => {
 		if (!ctx.hasUI || ctx.mode !== "tui") return;
-		const mounted = doomFire && chromeActive && !displaced && ctx.ui.theme.name === "1337-doom";
+		const palette = ctx.ui.theme.name;
+		const effect = dynamicEffects && chromeActive && !displaced ? effectForTheme(palette) : undefined;
+		const mounted = effect && (effect !== "Doom fire" || doomFire);
+		if (effect !== "Doom fire") fireWind = undefined;
 		const canShow = mounted && !waitingForUser && !compacting;
 		if (!canShow || !runActive) {
 			// The widget can pause while the same background jobs continue.
 			if (!mounted || !footerData?.getExtensionStatuses().get(BACKGROUND_STATUS_KEY)) fireWind = undefined;
-			if (canShow && !reset && fireWidget?.settledAt !== undefined) return;
-			if (fireWidget) ctx.ui.setWidget(FIRE_WIDGET_KEY, undefined);
-			fireWidget = undefined;
+			if (canShow && !reset && effectWidget?.settledAt !== undefined) return;
+			if (effectWidget) ctx.ui.setWidget(EFFECT_WIDGET_KEY, undefined);
+			effectWidget = undefined;
 			return;
 		}
-		// An agent_end followed by a retry is still the same fire. A fresh
+		// An agent_end followed by a retry is still the same effect. A fresh
 		// widget starts cold even if no frame was painted between two runs.
-		if (fireWidget && fireWidget.settledAt === undefined && !reset) return;
-		ctx.ui.setWidget(FIRE_WIDGET_KEY, (tui, theme) => {
-			fireWind ??= createDoomWind(Math.random);
-			const fire = createDoomFire(theme, maxWidth, MIN_MARGIN, fireWind, paintedBackground);
+		if (effectWidget && effectWidget.settledAt === undefined && !reset) return;
+		ctx.ui.setWidget(EFFECT_WIDGET_KEY, (tui, theme) => {
+			// Only Doom samples wind; keep its direction across pauses in the same batch.
+			const strip = createDynamicEffect(effect, theme, maxWidth, MIN_MARGIN,
+				tasks => (fireWind ??= createDoomWind(Math.random))(tasks), paintedBackground);
 			// pi-persona may update counts without a Pi event. Sample only on
-			// the fire's clock, never on a paint; parse just the changes.
+			// the spinner's clock, never on a paint; parse just the changes.
 			let lastStatus: string | undefined;
 			let tasks = 0;
 			const step = () => {
@@ -495,35 +501,35 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 					const work = parseBackgroundStatus(status);
 					tasks = work ? work.agents + work.monitors + work.timers + work.scripts : 0;
 				}
-				fire.step(ctx.model?.reasoning === true ? cachedThinkingLevel : undefined, tasks);
+				strip.step(ctx.model?.reasoning === true ? cachedThinkingLevel : undefined, tasks);
 			};
-			const widget: NonNullable<typeof fireWidget> = { step, visible: false };
-			fireWidget = widget;
+			const widget: NonNullable<typeof effectWidget> = { step, visible: false };
+			effectWidget = widget;
 			step();
 			let queued = false;
 			return {
-				invalidate: fire.invalidate,
+				invalidate: strip.invalidate,
 				render(width) {
 					// The footer observer may already be gone when we lose the editor.
 					if (editorDisplaced(ctx)) {
 						scheduleDisplacementCheck(ctx);
 						return [];
 					}
-					if (widget !== fireWidget || ctx.ui.theme.name !== "1337-doom") return [];
+					if (widget !== effectWidget || ctx.ui.theme.name !== palette) return [];
 					const { settledAt } = widget;
-					const rows = fire.render(width, tui.terminal.rows, settledAt === undefined ? 0 : performance.now() - settledAt);
+					const rows = strip.render(width, tui.terminal.rows, settledAt === undefined ? 0 : performance.now() - settledAt);
 					widget.visible = rows.length > 0;
 					// The spinner is already stopped. Ask Pi for frames only while
-					// coals remain. Never change the widget tree during a paint.
+					// the strip fades. Never change the widget tree during a paint.
 					if (settledAt !== undefined && !queued) {
 						queued = true;
 						queueMicrotask(() => {
 							queued = false;
-							if (widget !== fireWidget) return;
+							if (widget !== effectWidget) return;
 							if (widget.visible) tui.requestRender();
 							else {
-								fireWidget = undefined;
-								ctx.ui.setWidget(FIRE_WIDGET_KEY, undefined);
+								effectWidget = undefined;
+								ctx.ui.setWidget(EFFECT_WIDGET_KEY, undefined);
 							}
 						});
 					}
@@ -554,7 +560,7 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 		if (!force) {
 			repaintBackground(); // the palette's void (tint) may have changed
 			updateAvatar(ctx); // swap to the new theme's avatar (or remove it)
-			updateFire(ctx, true);
+			updateEffect(ctx, true);
 		}
 	};
 
@@ -689,7 +695,7 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 		if (ctx.ui.theme.sourcePath !== themeConfigSource) scheduleThemeConfigRefresh(ctx);
 		if (titleOn && (desiredTitleLabel() !== titleLabel || desiredTitleBackground() !== titleBackground)) scheduleTitleRefresh(ctx);
 		// A background batch may end between turns, when there is no fire tick.
-		if (fireWind && (!fireWidget || !runActive) && !data?.getExtensionStatuses().get(BACKGROUND_STATUS_KEY)) fireWind = undefined;
+		if (fireWind && (!effectWidget || !runActive) && !data?.getExtensionStatuses().get(BACKGROUND_STATUS_KEY)) fireWind = undefined;
 		if (data) syncPersonaCost(data);
 	};
 
@@ -757,7 +763,7 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 		const profile = themeConfig.spinner ?? DEFAULT_SPINNER;
 		timer = setInterval(() => {
 			spin = (spin + 1) % profile.frames.length;
-			fireWidget?.step();
+			effectWidget?.step();
 			requestRender();
 		}, profile.intervalMs);
 	};
@@ -776,7 +782,7 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 		} else stopSpinner();
 		avatarState = compacting ? "confused" : waitingForUser ? "idle" : working ? "working" : turnErrored ? "error" : "idle";
 		updateAvatar(ctx);
-		updateFire(ctx);
+		updateEffect(ctx);
 		requestRender();
 	};
 
@@ -861,7 +867,7 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 			// Checked again: the slot may have come back to us since the render that saw it.
 			if (!enabled || !chromeActive || !editorDisplaced(ctx)) return;
 			displaced = true;
-			updateFire(ctx);
+			updateEffect(ctx);
 			stopSpinner();
 			stopGit();
 			header?.clear();
@@ -976,7 +982,7 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 		refreshGit(ctx, true);
 		startOutOfBandRedrawGuard();
 		paintBackground(); // covers a re-enable where the footer factory already ran (activeTui bound)
-		updateFire(ctx, true); // capture the same tint even on a mid-run re-enable
+		updateEffect(ctx, true); // capture the same tint even on a mid-run re-enable
 		syncActivity(ctx); // restore the current run/prompt/compaction state on toggle-on
 		// Invalidate existing transcript rows: a full redraw alone does not rebuild
 		// component caches, including history created before session_start.
@@ -1005,7 +1011,7 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 			// Pi never resets the title itself: leave its own behind, once, if ours is showing.
 			updateTitle(ctx);
 			updateAvatar(ctx); // chromeActive=false → removes the avatar widget
-			updateFire(ctx);
+			updateEffect(ctx);
 			// The editor is ours to give back only while our factory still holds the
 			// slot: one another extension installed after us stays where it is.
 			const installedEditor = currentEditorFactory(ctx);
@@ -1141,8 +1147,8 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 
 	pi.on("agent_settled", (event, ctx) => {
 		refreshGit(ctx, true);
-		// Only a painted flame gets an outro. Escape and teardown stay immediate.
-		if (!event.aborted && fireWidget?.visible) fireWidget.settledAt = performance.now();
+		// Only a painted strip gets an outro. Escape and teardown stay immediate.
+		if (!event.aborted && effectWidget?.visible) effectWidget.settledAt = performance.now();
 		runActive = false;
 		compacting = false;
 		activityTracker?.clear();
@@ -1339,9 +1345,41 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 	// The toggle is namespaced separately from the bundled `1337` palette, which
 	// remains available in /settings.
 	pi.registerCommand("theme-1337", {
-		description: "Toggle the redesign, or use /theme-1337 quota to check subscription usage",
+		description: "Toggle the redesign; settings for dynamic effects, quota for subscription usage",
+		getArgumentCompletions(prefix) {
+			const choices = [
+				{ value: "settings", label: "settings", description: "Dynamic effects" },
+				{ value: "quota", label: "quota", description: "Subscription usage" },
+			].filter(choice => choice.value.startsWith(prefix));
+			return choices.length ? choices : null;
+		},
 		handler: async (args, ctx) => {
-			if (args.trim() === "quota") {
+			const command = args.trim();
+			if (command === "settings") {
+				if (!ctx.hasUI || ctx.mode !== "tui") return;
+				const forced = dynamicEffectsOverride();
+				if (forced !== undefined) {
+					ctx.ui.notify(`Dynamic effects: ${forced ? "On" : "Off"} (set by PI_1337_DYNAMIC_EFFECTS)`, "info");
+					return;
+				}
+				const options = dynamicEffects ? ["On", "Off"] : ["Off", "On"];
+				const scope = doomFire ? "all bundled palettes" : "all bundled palettes except Doom (fire disabled separately)";
+				const choice = await ctx.ui.select(`Dynamic effects: ${options[0]}\nAbove the prompt in ${scope}`, options);
+				if (choice !== options[1]) return;
+				const next = choice === "On";
+				try {
+					saveDynamicEffects(next);
+				} catch {
+					ctx.ui.notify("Could not save dynamic effects. Check the 1337 config.json file and its permissions.", "error");
+					return;
+				}
+				dynamicEffects = next;
+				updateEffect(ctx);
+				requestRender();
+				ctx.ui.notify(`Dynamic effects: ${choice}`, "info");
+				return;
+			}
+			if (command === "quota") {
 				if (!ctx.hasUI || ctx.mode !== "tui") return;
 				if (!quotaOn) {
 					ctx.ui.notify("Subscription quota tracking is disabled.", "info");
@@ -1353,6 +1391,10 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 				const chatGPTSignIn = model?.provider === "openai" && model.api === "openai-responses"
 					&& ctx.modelRegistry.isUsingOAuth(model);
 				ctx.ui.notify(quotaReport(cachedQuota, chatGPTSignIn), "info");
+				return;
+			}
+			if (command) {
+				if (ctx.hasUI && ctx.mode === "tui") ctx.ui.notify("Usage: /theme-1337 [settings|quota]", "info");
 				return;
 			}
 			enabled = !enabled;

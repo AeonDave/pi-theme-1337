@@ -29,7 +29,8 @@ import {
 import { KeybindingsManager } from "../node_modules/@earendil-works/pi-coding-agent/dist/core/keybindings.js";
 import { loadThemeFromPath, setThemeInstance } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
 import { CustomEntryComponent } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/components/custom-entry.js";
-import { createDoomFire, createDoomWind } from "../src/doom-fire.ts";
+import { createDoomWind } from "../src/doom-fire.ts";
+import { createDynamicEffect, effectForTheme } from "../src/dynamic-effects.ts";
 import { makeFramedEditorFactory } from "../src/editor.ts";
 import { renderHeader } from "../src/header.ts";
 import { nextQuota, nextQuotaMessage, quotaView, type QuotaView } from "../src/quota.ts";
@@ -358,16 +359,17 @@ function editorScene(s: Session, width: number): Lines {
 	frame(withQuota(quota(undefined, 85)), "6i. quota, one window above 70%: it warns and stays while detail goes");
 	frame(withQuota(quota(43, 12, true)), "6j. quota, the usage limit reached: limit replaces the windows");
 	frame(withQuota(undefined), "6k. no quota known: the row as it is without one");
-	if (s.theme.name === "1337-doom") {
-		const fire = createDoomFire(s.theme, MAX_WIDTH, MIN_MARGIN, createDoomWind(() => 0.75));
+	const effect = effectForTheme(s.theme.name);
+	if (effect) {
+		const strip = createDynamicEffect(effect, s.theme, MAX_WIDTH, MIN_MARGIN, createDoomWind(() => 0.75));
 		working = true;
 		runClock.start(now - 45_000);
 		for (const level of ["low", "medium", "high", "xhigh", "max"]) {
 			const editor = make({ reasoning: true, level });
 			// Each successive effort adds two half-cell ticks.
-			fire.step(level);
-			fire.step(level);
-			out.push(...caption(s, width, `6l. Doom fire: ${level}`), ...fire.render(width, 40), ...editor.render(width));
+			strip.step(level);
+			strip.step(level);
+			out.push(...caption(s, width, `6l. ${effect}: ${level}`), ...strip.render(width, 40), ...editor.render(width));
 		}
 	}
 	return out;

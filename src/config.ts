@@ -18,11 +18,13 @@
  * | `PI_1337_HEADER`         | `on`         | Compact palette-aware startup header. |
  * | `PI_1337_GIT_STATUS`     | `on`         | Cached read-only Git change counters beside the branch. |
  * | `PI_1337_DOOM_FIRE`      | `on`         | Effort-scaled fire above the editor in 1337-doom only. |
+ * | `PI_1337_DYNAMIC_EFFECTS` | `on`       | Overrides the saved dynamic effects preference. |
  * | `PI_1337_DRAFT_TOKENS`   | `off`        | Approximate long-draft size from Pi's native estimator. |
  * | `PI_1337_MAX_WIDTH`      | `100`      | Widest framed editor box, in columns; `0`/`full` removes the cap. Values below 40 are raised to 40. |
  */
 
-import { readFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { closeSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { StatusStyle } from "./status-style.ts";
@@ -60,6 +62,7 @@ export interface ConfigFileSettings {
 	gitStatus?: boolean;
 	draftTokens?: boolean;
 	doomFire?: boolean;
+	dynamicEffects?: boolean;
 	statusStyle?: string;
 	theme?: string;
 	thinkingLabel?: string;
@@ -118,6 +121,7 @@ export function configFileSettings(): ConfigFileSettings {
 	if (typeof src.gitStatus === "boolean") out.gitStatus = src.gitStatus;
 	if (typeof src.draftTokens === "boolean") out.draftTokens = src.draftTokens;
 	if (typeof src.doomFire === "boolean") out.doomFire = src.doomFire;
+	if (typeof src.dynamicEffects === "boolean") out.dynamicEffects = src.dynamicEffects;
 	if (typeof src.statusStyle === "string") out.statusStyle = src.statusStyle;
 	if (typeof src.theme === "string") out.theme = src.theme;
 	if (typeof src.thinkingLabel === "string") out.thinkingLabel = src.thinkingLabel;
@@ -132,6 +136,46 @@ export function configFileSettings(): ConfigFileSettings {
 export function resetConfigCache(): void {
 	cachedSettings = null;
 	cachedDir = null;
+}
+
+/** Persist an explicit UI choice; the caller checks for an env override. */
+export function saveDynamicEffects(enabled: boolean): void {
+	const dir = stateDir();
+	const path = join(dir, "config.json");
+	const existing = lstatSync(path, { throwIfNoEntry: false });
+	let settings: object = {};
+	if (existing) {
+		if (existing.isSymbolicLink()) throw new Error("config.json is a symlink");
+		if (!existing.isFile()) throw new Error("config.json is not a regular file");
+		const raw = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(readFileSync(path));
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(raw);
+		} catch {
+			throw new SyntaxError("config.json contains malformed JSON");
+		}
+		if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+			throw new Error("config.json must contain a JSON object");
+		}
+		settings = parsed;
+	} else {
+		mkdirSync(dir, { recursive: true, mode: 0o700 });
+	}
+
+	const temp = join(dir, `.config-${randomUUID()}.tmp`);
+	const fd = openSync(temp, "wx", 0o600);
+	try {
+		try {
+			writeFileSync(fd, `${JSON.stringify({ ...settings, dynamicEffects: enabled }, null, 2)}\n`);
+		} finally {
+			closeSync(fd);
+		}
+		renameSync(temp, path);
+	} catch (error) {
+		try { unlinkSync(temp); } catch { /* Preserve the original save error. */ }
+		throw error;
+	}
+	resetConfigCache();
 }
 
 /** The default bundled theme's name (registered via `pi.themes`). */
@@ -257,10 +301,14 @@ export function backgroundEnv(): string | undefined {
  * otherwise the built-in default.
  */
 function onOffSetting(env: string | undefined, file: boolean | undefined, fallback: boolean): boolean {
-	const raw = env?.trim().toLowerCase();
+	return parseOnOff(env) ?? file ?? fallback;
+}
+
+function parseOnOff(value: string | undefined): boolean | undefined {
+	const raw = value?.trim().toLowerCase();
 	if (raw === "off") return false;
 	if (raw === "on") return true;
-	return file ?? fallback;
+	return undefined;
 }
 
 /** Compact transcript rendering follows the redesign unless explicitly disabled. */
@@ -317,6 +365,14 @@ export function doomFireEnabled(): boolean {
 	return onOffSetting(process.env.PI_1337_DOOM_FIRE, configFileSettings().doomFire, true);
 }
 
+export function dynamicEffectsOverride(): boolean | undefined {
+	return parseOnOff(process.env.PI_1337_DYNAMIC_EFFECTS);
+}
+
+export function dynamicEffectsEnabled(): boolean {
+	return dynamicEffectsOverride() ?? configFileSettings().dynamicEffects ?? true;
+}
+
 /** Draft estimates are opt-in; they never alter the session's reported context. */
 export function draftTokensEnabled(): boolean {
 	return onOffSetting(process.env.PI_1337_DRAFT_TOKENS, configFileSettings().draftTokens, false);
@@ -360,6 +416,7 @@ export interface ResolvedSettings {
 	gitStatus: boolean;
 	draftTokens: boolean;
 	doomFire: boolean;
+	dynamicEffects: boolean;
 	statusStyle: StatusStyle;
 	autoTheme: boolean;
 	theme?: string;
@@ -384,6 +441,7 @@ export function resolveSettings(): ResolvedSettings {
 		gitStatus: gitStatusEnabled(),
 		draftTokens: draftTokensEnabled(),
 		doomFire: doomFireEnabled(),
+		dynamicEffects: dynamicEffectsEnabled(),
 		statusStyle: statusStyle(),
 		autoTheme: autoThemeEnabled(),
 		theme: process.env.PI_1337_THEME === undefined ? configPalette() : envPalette(),

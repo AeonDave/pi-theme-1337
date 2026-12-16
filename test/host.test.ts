@@ -34,6 +34,10 @@ test(`Pi ${hostVersion} loads the package and all palettes through its real reso
 		assert.equal(loaded.extensions.length, 1);
 		const extension = loaded.extensions[0];
 		assert.ok(extension);
+		const command = extension.commands.get("theme-1337");
+		assert.ok(command?.getArgumentCompletions);
+		assert.deepEqual((await command.getArgumentCompletions("set"))?.map(item => item.value), ["settings"]);
+		assert.deepEqual((await command.getArgumentCompletions("q"))?.map(item => item.value), ["quota"]);
 		for (const event of ["agent_settled", "ui_prompt_start", "ui_prompt_end", "session_compact_failed", "tool_execution_start", "tool_execution_end", "message_start", "message_update", "message_end", "turn_end", "input", "session_info_changed"]) {
 			assert.ok(extension.handlers.has(event), `missing Pi ${hostVersion} handler: ${event}`);
 		}

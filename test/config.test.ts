@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -9,12 +9,15 @@ import {
 	chooseStartupTheme,
 	configFileSettings,
 	copyShortcut,
+	dynamicEffectsEnabled,
+	dynamicEffectsOverride,
 	envPalette,
 	hiddenThinkingLabel,
 	isBundledTheme,
 	isDisabled,
 	maxBoxWidth,
 	resolveSettings,
+	saveDynamicEffects,
 	stateDir,
 } from "../src/config.ts";
 
@@ -26,6 +29,7 @@ beforeEach(() => {
 	const dir = mkdtempSync(join(tmpdir(), "pi-1337-empty-"));
 	tempDirs.push(dir);
 	process.env.PI_1337_STATE_DIR = dir;
+	delete process.env.PI_1337_DYNAMIC_EFFECTS;
 });
 
 /** Point the state dir at a scratch directory and write `config.json` into it. */
@@ -52,6 +56,7 @@ afterEach(() => {
 	delete process.env.PI_1337_GIT_STATUS;
 	delete process.env.PI_1337_DRAFT_TOKENS;
 	delete process.env.PI_1337_DOOM_FIRE;
+	delete process.env.PI_1337_DYNAMIC_EFFECTS;
 	delete process.env.PI_1337_STATUS_STYLE;
 	delete process.env.PI_1337_POLISH;
 	delete process.env.PI_1337_MAX_WIDTH;
@@ -314,6 +319,94 @@ for (const [name, accessor, env] of [
 		assert.equal(resolveSettings()[accessor], true);
 	});
 }
+
+test("dynamic effects default on; only a valid env on/off overrides the file", () => {
+	assert.equal(resolveSettings().dynamicEffects, true);
+	assert.equal(dynamicEffectsOverride(), undefined);
+	withConfigFile('{"dynamicEffects":false,"doomFire":true}');
+	assert.deepEqual(configFileSettings(), { dynamicEffects: false, doomFire: true });
+	for (const raw of ["", "  ", "false", "o n"]) {
+		process.env.PI_1337_DYNAMIC_EFFECTS = raw;
+		assert.equal(dynamicEffectsOverride(), undefined);
+		assert.equal(dynamicEffectsEnabled(), false);
+	}
+	process.env.PI_1337_DYNAMIC_EFFECTS = " ON ";
+	assert.equal(dynamicEffectsOverride(), true);
+	assert.equal(resolveSettings().dynamicEffects, true);
+	withConfigFile('{"dynamicEffects":true,"doomFire":true}');
+	process.env.PI_1337_DYNAMIC_EFFECTS = " OfF ";
+	assert.equal(dynamicEffectsOverride(), false);
+	assert.equal(resolveSettings().dynamicEffects, false);
+	assert.equal(resolveSettings().doomFire, true);
+	delete process.env.PI_1337_DYNAMIC_EFFECTS;
+	withConfigFile('{"dynamicEffects":"off"}');
+	assert.deepEqual(configFileSettings(), {});
+	assert.equal(dynamicEffectsEnabled(), true);
+});
+
+test("saving effects creates the current state dir and file and refreshes the cache", () => {
+	const dir = join(stateDir(), "nested", "state");
+	process.env.PI_1337_STATE_DIR = dir;
+	assert.equal(resolveSettings().dynamicEffects, true); // memoize the missing config
+	saveDynamicEffects(false);
+	const path = join(dir, "config.json");
+	assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), { dynamicEffects: false });
+	assert.equal(dynamicEffectsEnabled(), false);
+	assert.deepEqual(readdirSync(dir), ["config.json"]);
+	if (process.platform !== "win32") {
+		assert.equal(lstatSync(dir).mode & 0o077, 0);
+		assert.equal(lstatSync(path).mode & 0o077, 0);
+	}
+});
+
+test("saving effects merges the latest raw config without filtering other keys", () => {
+	const dir = withConfigFile('{"dynamicEffects":false,"theme":"ice"}');
+	assert.equal(resolveSettings().dynamicEffects, false);
+	const path = join(dir, "config.json");
+	const latest = '{"dynamicEffects":false,"theme":42,"doomFire":false,"future":{"nested":[null,1]},"__proto__":{"keep":true}}';
+	writeFileSync(path, latest);
+	saveDynamicEffects(true);
+	assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), { ...JSON.parse(latest), dynamicEffects: true });
+	assert.deepEqual(configFileSettings(), { doomFire: false, dynamicEffects: true });
+	assert.deepEqual(readdirSync(dir), ["config.json"]);
+});
+
+test("saving effects refuses malformed, non-object and non-file configs without modifying them", () => {
+	for (const [raw, error] of [
+		["{broken", SyntaxError],
+		...["[]", "null", "false", '"text"'].map((raw) => [raw, /JSON object/] as const),
+		[Buffer.from([123, 34, 255, 34, 58, 48, 125]), { code: "ERR_ENCODING_INVALID_ENCODED_DATA" }],
+	] as const) {
+		const dir = withConfigFile(null);
+		const path = join(dir, "config.json");
+		writeFileSync(path, raw);
+		assert.throws(() => saveDynamicEffects(false), error);
+		assert.deepEqual(readFileSync(path), Buffer.isBuffer(raw) ? raw : Buffer.from(raw));
+		assert.deepEqual(readdirSync(dir), ["config.json"]);
+	}
+	const dir = withConfigFile(null);
+	const path = join(dir, "config.json");
+	mkdirSync(path);
+	assert.throws(() => saveDynamicEffects(false), /regular file/);
+	assert.ok(lstatSync(path).isDirectory());
+});
+
+test("saving effects refuses a symlinked config, including a dangling link", () => {
+	const targetDir = withConfigFile('{"dynamicEffects":true}');
+	const targetFile = join(targetDir, "config.json");
+	const dir = withConfigFile(null);
+	const path = join(dir, "config.json");
+	// Windows junctions do not require the privilege needed for file symlinks.
+	const target = process.platform === "win32" ? targetDir : targetFile;
+	symlinkSync(target, path, process.platform === "win32" ? "junction" : "file");
+	assert.throws(() => saveDynamicEffects(false), /symlink/i);
+	assert.ok(lstatSync(path).isSymbolicLink());
+	assert.equal(readFileSync(targetFile, "utf8"), '{"dynamicEffects":true}');
+	rmSync(target, { recursive: true });
+	assert.throws(() => saveDynamicEffects(false), /symlink/i);
+	assert.ok(lstatSync(path).isSymbolicLink());
+	assert.deepEqual(readdirSync(dir), ["config.json"]);
+});
 
 test("resolveSettings merges env over file over defaults", () => {
 	withConfigFile(JSON.stringify({ theme: "ice", copyKey: "ctrl+alt+y", thinkingLabel: "file label" }));

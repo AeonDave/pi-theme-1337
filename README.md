@@ -55,20 +55,21 @@ With `pi-persona`, the status row shows your active persona and the summary repo
 | `1337-amber` | Bright amber CRT with cream-gold accents. |
 | `1337-ice` | Cool cyan-blue phosphor. |
 | `1337-cyber` | Indigo surfaces, periwinkle text and electric cyan. |
-| `1337-cyberpunk-2077` | Neon yellow dominates on black, with cyan-blue accents. |
-| `1337-cyberpunk-2077-edgerunner` | Muted red on burgundy-black, with yellow titles and cyan accents. |
+| `1337-cyberpunk-2077` | Neon yellow on black. A yellow signal splits into cyan and magenta bands. |
+| `1337-cyberpunk-2077-edgerunner` | Muted red on burgundy-black. A red signal breaks into cyan and yellow bands. |
 | `1337-neon` | Synthwave violet, hot pink and cyan. |
 | `1337-cosmos` | Starlit mauve and pastel syntax on indigo-black, with a star-gold accent. |
 | `1337-cosmic-dark` | Lilac text on near-black, rose and cyan syntax, and a pulsing gold star. |
 | `1337-poison` | Emerald green with orchid and cyan accents. |
 | `1337-magma` | Molten coral-orange with crisp cyan accents. |
 | `1337-doom` | Sand on dark olive steel, rust-orange accents, acid green and violet. [Animated fire](#doom-fire) follows thinking effort. |
-| `1337-fallout` | Yellow-lime Pip-Boy phosphor. |
+| `1337-fallout` | Yellow-lime Pip-Boy phosphor with glowing Geiger pulses and fading rings. |
 | `1337-skynet` | Warm-white Terminator HUD with red accents on red-tinted black. |
 | `1337-skynet-dark` | Deep red lettering on near-black. |
 
 ## Use
 
+- **Turn off the [dynamic effects](docs/theme-motion.md#dynamic-effects)** above the prompt with `/theme-1337 settings` → **Off**. This saves the choice for all 15 bundled palettes without turning off the spinner or changing your colors.
 - **Check subscription usage** with `/theme-1337 quota`. In the frame, `wk 81%` means 81% used. The command also shows the 19% remaining, even when the frame is too narrow. If direct ChatGPT sign-in reports no percentage, check [ChatGPT usage](https://chatgpt.com/settings/usage).
 - **Toggle the redesign** with `/theme-1337`. To use the palettes with your own editor and footer on every launch, set `"disable": true` in the config file and select a palette in `/settings`.
 - **Keep your current Pi theme** with `PI_1337_THEME=off` and use the framed editor. To pin a particular palette across sessions, set the variable to its name, such as `1337-skynet-dark`. Leave the variable unset to choose freely in `/settings`.
@@ -85,7 +86,7 @@ Edit `~/.pi/agent/1337-theme/config.json`, then enter `/reload`. This example sw
 }
 ```
 
-The default style is `segmented`. Set `"doomFire": false` to keep Doom’s colors without the flames. To hide the startup header or Git counters, set `header` or `gitStatus` to `false`. Environment variables override their matching file settings. [Full configuration reference](docs/configuration.md)
+The default style is `segmented`. Set `"dynamicEffects": false` to hide all dynamic effects or `"doomFire": false` to hide only Doom’s flames. To hide the startup header or Git counters, set `header` or `gitStatus` to `false`. Environment variables override their matching file settings. [Full configuration reference](docs/configuration.md)
 
 ## Related docs
 
