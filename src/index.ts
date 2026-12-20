@@ -22,6 +22,8 @@
  */
 
 import { readFileSync, statSync } from "node:fs";
+import * as PiAgent from "@earendil-works/pi-coding-agent";
+import * as PiTui from "@earendil-works/pi-tui";
 import { basename, dirname, isAbsolute, resolve as resolvePath } from "node:path";
 import { copyToClipboard, createReadToolDefinition, getLanguageFromPath, highlightCode, keyHint, type ExtensionAPI, type ExtensionContext, type ReadonlyFooterDataProvider } from "@earendil-works/pi-coding-agent";
 import {
@@ -43,6 +45,7 @@ import {
 import type { KeyId } from "@earendil-works/pi-tui";
 import { avatarImageColumns, layoutAvatarRows, type AvatarFrames, type AvatarState, parseAvatar, selectAvatar } from "./avatar.ts";
 import { OSC11_RESET, osc11Set, resolveBackground, resolveBackgroundHex } from "./background.ts";
+import { createCodeCardRenderer } from "./code-card-renderer.ts";
 import { activityEnabled, autoThemeEnabled, backgroundEnv, chooseStartupTheme, copyShortcut, doomFireEnabled, draftTokensEnabled, dynamicEffectsEnabled, dynamicEffectsOverride, gitStatusEnabled, groupsEnabled, headerEnabled, hiddenThinkingLabel, isDisabled, maxBoxWidth, polishEnabled, quotaEnabled, resetConfigCache, saveDynamicEffects, statusStyle, summaryEnabled, titleEnabled } from "./config.ts";
 import { createDoomWind } from "./doom-fire.ts";
 import { createDynamicEffect, effectForTheme } from "./dynamic-effects.ts";
@@ -53,7 +56,7 @@ import { forceFullRedraw, installOutOfBandRedrawGuard, type RedrawWritable } fro
 import { createRunCollector, createRunSummaryRow, RUN_SUMMARY_TYPE } from "./run-summary.ts";
 import { DEFAULT_SPINNER, parseSpinner, spinnerFrame, type SpinnerProfile } from "./spinner.ts";
 import { defaultTitle, terminalTitle, type TitlePhase } from "./terminal-title.ts";
-import { useTerminalMetrics } from "./width.ts";
+import { stripAnsi, useTerminalMetrics } from "./width.ts";
 import { createActivityTracker, createRunClock, currentActivity } from "./tool-activity.ts";
 import { createFlatToolView, createSwitchableToolView } from "./tool-adapter.ts";
 import { createToolRunRegistry, type ToolRunRegistry } from "./tool-groups.ts";
@@ -133,6 +136,15 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 	let previousTheme: string | undefined;
 	let appliedTheme: string | undefined; // the palette we actually switched to (undefined = no switch to undo)
 	let chromeActive = false; // true only while the framed editor + footer are installed (tui mode)
+	const cards = createCodeCardRenderer({
+		Markdown: PiTui.Markdown, version: PiAgent.VERSION,
+		TuiAltScreen: PiTui.TuiAltScreen, currentTui: () => activeTui,
+		metrics: { visibleWidth: piVisibleWidth, sliceByColumn: PiTui.sliceByColumn, truncateToWidth: piTruncateToWidth, stripAnsi },
+		isActive: () => chromeActive,
+		invalidate: () => activeTui?.invalidate(),
+	});
+	const hasMarkdownTransformer = typeof pi.registerMarkdownTransformer === "function";
+	if (hasMarkdownTransformer) pi.registerMarkdownTransformer(cards.observe);
 	let paintedBackground: Color | undefined; // the OSC 11 tint we own until clear()
 	let themeConfig: ThemeConfig = {}; // pi-1337 config read from the active theme file at apply()
 	let themeDir: string | undefined; // dir of the active theme file, to resolve relative avatar images
@@ -987,6 +999,7 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 		ctx.ui.setEditorComponent(ourEditorFactory);
 
 		chromeActive = true;
+		if (hasMarkdownTransformer) cards.enable();
 		refreshGit(ctx, true);
 		startOutOfBandRedrawGuard();
 		paintBackground(); // covers a re-enable where the footer factory already ran (activeTui bound)
@@ -1009,6 +1022,7 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 		working = false; // reset spinner state so a re-enable never shows a frozen frame
 		spin = 0;
 		chromeActive = false;
+		cards.disable(); // invalidate while the current TUI is still bound
 		avatarState = "idle";
 		turnErrored = false;
 		finished = undefined;
@@ -1348,6 +1362,7 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 		compacting = false;
 		runClock?.stop();
 		clear(ctx, true);
+		cards.dispose();
 	});
 
 	// The toggle is namespaced separately from the bundled `1337` palette, which

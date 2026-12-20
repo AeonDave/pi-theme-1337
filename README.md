@@ -45,6 +45,18 @@ With `pi-persona`, the first background task picks a wind direction. More tasks 
 
 With `pi-persona`, the status row shows your active persona and the summary reports background work. Image reads keep Persona's inline preview. When graphics are unavailable, the row can suggest `show_image` if that tool is active.
 
+### Code cards and mouse copy
+
+Completed assistant code blocks have a rounded frame, a language label and Pi's
+syntax colors. In **Pi fullscreen**, drag normally to copy text. The frame, label,
+side margins and display-only line breaks stay on screen. Copying code removes
+its common indentation but keeps relative indentation, blank lines and literal
+`│` characters. There is no second extension or separate copy command.
+
+This works with the redesign enabled on Pi 1.10.0. Pi still controls copy-on-select
+and the clipboard. Selections handled by the terminal itself (including Shift-drag
+in many terminals) are unchanged. See [supported selections and limits](docs/code-cards.md).
+
 ## Palettes
 
 ![The same tool calls, code diff and editor rendered in all 15 palettes, including Cosmic Dark and Doom.](assets/palettes.gif)
