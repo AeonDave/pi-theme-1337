@@ -16,26 +16,24 @@ function scatter(i: number): number {
 	return ((n ^ (n >>> 13)) >>> 0) / 0x100000000;
 }
 
-function scanner(twin: boolean): Pattern {
-	return (width, height, phase) => {
-		// Record the recent beam path analytically so the trail folds back at
-		// either end instead of jumping to the opposite side on reversal.
-		const line = new Float32Array(width);
-		const radius = max(1.5, width * 0.045);
-		for (let age = 0; age <= 6; age += 0.25) {
-			const head = (width - 1) * (1 - cos((phase - age) * PI / 28)) / 2;
-			for (let x = max(0, floor(head - radius)); x <= min(width - 1, head + radius); x++) {
-				const glow = (1 - age / 7) ** 2 * (1 - abs(x - head) / radius);
-				line[x] = max(line[x], glow);
-			}
+const scanner: Pattern = (width, height, phase) => {
+	// Record the recent beam path analytically so the trail folds back at
+	// either end instead of jumping to the opposite side on reversal.
+	const line = new Float32Array(width);
+	const radius = max(1.5, width * 0.045);
+	for (let age = 0; age <= 6; age += 0.25) {
+		const head = (width - 1) * (1 - cos((phase - age) * PI / 28)) / 2;
+		for (let x = max(0, floor(head - radius)); x <= min(width - 1, head + radius); x++) {
+			const glow = (1 - age / 7) ** 2 * (1 - abs(x - head) / radius);
+			line[x] = max(line[x], glow);
 		}
-		return (x, y) => {
-			const beam = twin ? max(line[x], line[width - 1 - x]) : line[x];
-			const distance = abs(2 * y + 1 - height) / height;
-			return beam * (1.18 - 0.95 * distance ** 2);
-		};
+	}
+	return (x, y) => {
+		const beam = line[x];
+		const distance = abs(2 * y + 1 - height) / height;
+		return beam * (1.18 - 0.95 * distance ** 2);
 	};
-}
+};
 
 const rain: Pattern = (_, h, t) => (x, y) => {
 	const seed = scatter(x);
@@ -128,8 +126,7 @@ function pattern(draw: Pattern, main: number[], accent: number[] = []) {
 }
 
 const patterns = {
-	"Red scanner": pattern(scanner(false), [0x41090e, 0x7d111a, 0xc01821, 0xff293a, 0xff5f6b, 0xffb7b4, 0xfff1ed]),
-	"Twin scanner": pattern(scanner(true), [0x37040b, 0x660610, 0x940918, 0xd81220, 0xff293e, 0xff5964, 0xffaba5]),
+	"Red scanner": pattern(scanner, [0x41090e, 0x7d111a, 0xc01821, 0xff293a, 0xff5f6b, 0xffb7b4, 0xfff1ed]),
 	"Phosphor rain": pattern(rain, [0x104a25, 0x187839, 0x35b853, 0x78ef74, 0xc6ffd5]),
 	"Amber pulse": pattern(pulse, [0x5b340d, 0xa86316, 0xdc8f29, 0xffbd68, 0xfff0c5]),
 	"Data stream": pattern(packets, [0x124060, 0x1d7fa6, 0x42e8ff, 0xdce4ff], [0x223471, 0x4768ce, 0x8baeff, 0xb9a0ff]),

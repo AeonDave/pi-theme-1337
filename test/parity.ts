@@ -27,9 +27,14 @@
  */
 
 import { existsSync } from "node:fs";
-import { pathToFileURL } from "node:url";
+import type { Color } from "@earendil-works/pi-tui";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { editorWidthFor, frameEditor, ROUNDED } from "../src/frame.ts";
 import { chooseBox, stripAnsi, useTerminalMetrics } from "../src/width.ts";
+import { createDoomWind } from "../src/doom-fire.ts";
+import { createDynamicEffect, effectForTheme } from "../src/dynamic-effects.ts";
+import { BUNDLED_THEMES } from "../src/config.ts";
+import { loadThemeFromPath } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
 
 const local = (p: string) => new URL(p, import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
 // The installed bundle is what users run; a source checkout is the fallback, and one whose
@@ -52,6 +57,7 @@ const tui = (await import(pathToFileURL(entry).href)) as {
 	Editor: new (tui: unknown, theme: unknown, options: unknown) => EditorLike;
 	visibleWidth?: (s: string) => number;
 	truncateToWidth?: (s: string, max: number, ellipsis?: string) => string;
+	parseColor?: (hex: string) => Color;
 };
 
 // The export surface index.ts depends on must actually be there. A named import
@@ -176,10 +182,59 @@ const report = (label: string, r: ReturnType<typeof sweep>) => {
 	for (const line of r.examples) console.log(line);
 };
 
+/**
+ * The effect strip opens the editor's block in production, so its rows get the
+ * same proof as the frame: every palette's effect, in both color modes, rendered
+ * by the real theme loader and measured with pi-tui's own ruler.
+ */
+function effectSweep(): { cases: number; bad: number; overflow: number; examples: string[] } {
+	if (typeof tui.parseColor !== "function") {
+		console.error(`FAIL: ${entry} exports no callable \`parseColor\` — index.ts imports it`);
+		process.exit(1);
+	}
+	const tint = tui.parseColor("#11130f");
+	const effects = BUNDLED_THEMES.flatMap(name => (["truecolor", "256color"] as const).map(mode => ({
+		name,
+		effect: createDynamicEffect(effectForTheme(name)!,
+			loadThemeFromPath(fileURLToPath(new URL(`../themes/${name}.json`, import.meta.url)), mode), Infinity, MIN_MARGIN, createDoomWind(() => 0.6), tint),
+	})));
+	const levels = ["low", "medium", "high", "xhigh", "max"] as const;
+	let cases = 0;
+	let bad = 0;
+	let overflow = 0;
+	const examples: string[] = [];
+	for (let i = 0; i < 3000; i++) {
+		const cols = 20 + rnd(281); // past the 240-column cap and its centering
+		const rows = 12 + rnd(29);
+		const available = i % 2 ? Infinity : 1 + rnd(5);
+		for (const { name, effect } of effects) {
+			effect.step(levels[rnd(levels.length)], rnd(4) ? 0 : rnd(40_000));
+			const strip = effect.render(cols, rows, 0, available);
+			if (strip.length > available) throw new Error(`${name} exceeded its ${available}-row dock budget`);
+			if (strip.length === 0) continue;
+			cases++;
+			const { boxWidth } = chooseBox(cols, Infinity, MIN_MARGIN);
+			const width = Math.min(boxWidth, 240);
+			const want = Math.max(0, Math.floor((cols - width) / 2)) + width;
+			for (const row of strip) {
+				const got = piVisibleWidth(row);
+				if (got === want) continue;
+				bad++;
+				if (got > cols) overflow++;
+				if (examples.length < 5) examples.push(`    ${name} cols=${cols} rows=${rows} got=${got} want=${want}`);
+			}
+		}
+	}
+	return { cases, bad, overflow, examples };
+}
+
 // The pass that must hold: production geometry, end to end, against a real editor.
 injectPiMetrics();
 const injected = sweep();
 report("pi-tui ruler (production)", injected);
+const strips = effectSweep();
+console.log(`effect strips (production): ${strips.cases} strip renders across ${BUNDLED_THEMES.length} palettes in two color modes, ${strips.bad} mis-measured rows, ${strips.overflow} wider than the terminal`);
+for (const line of strips.examples) console.log(line);
 
 // Diagnostic: how far the dependency-free mirror in width.ts has drifted from
 // pi-tui. Production no longer depends on it — only the unit tests do — so this
@@ -189,4 +244,4 @@ const mirror = sweep();
 report("built-in mirror (tests only)", mirror);
 if (mirror.bad > 0) console.log("  ^ the mirror has drifted from pi-tui — harmless in production, but fix it before trusting the unit tests");
 
-if (injected.bad > 0) process.exit(1);
+if (injected.bad > 0 || strips.bad > 0) process.exit(1);

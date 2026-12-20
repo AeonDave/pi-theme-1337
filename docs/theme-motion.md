@@ -37,7 +37,11 @@ override belongs only to the Skynet sidecars, not either theme palette.
 
 ## Dynamic effects
 
-All 15 bundled palettes add a strip above the editor while a reasoning model works.
+All 15 bundled palettes can show a strip directly above the prompt while a
+reasoning model works. Todo lists, subagents and other above-editor widgets
+stay above the strip, even if they appear mid-run. In fullscreen, the strip
+shrinks or disappears before it would crowd out the editor, status or
+autocomplete. It returns when space opens up during the run.
 Use `/theme-1337 settings` → **Off** to hide all strips without changing
 the spinner. The [saved preference](configuration.md#dynamic-effects) also
 accepts `"dynamicEffects": false` or `PI_1337_DYNAMIC_EFFECTS=off`.
@@ -54,11 +58,18 @@ accepts `"dynamicEffects": false` or `PI_1337_DYNAMIC_EFFECTS=off`.
 | `1337-poison` | Toxic mist: green with orchid pockets. | Faster motion |
 | `1337-magma` | Lava flow: glowing molten orange pools. | Faster motion |
 | `1337-skynet` | Red scanner: one red sweep with bright core and trail. | Faster motion |
-| `1337-skynet-dark` | Twin scanner: opposing red sweeps. | Faster motion |
+| `1337-skynet-dark` | Diagnostic HUD: downward-scrolling red readouts, a pixel legend and live plots. | Faster motion |
 | `1337-doom` | [Doom fire](#doom-fire) | Faster wind ripples |
 | `1337-fallout` | Geiger glow: lime strikes linger like phosphor. Brighter hits send out rings. | More frequent strikes |
 | `1337-cyberpunk-2077` | Chroma tear: bursts split a moving yellow trace into cyan and magenta bands. | More frequent bursts |
 | `1337-cyberpunk-2077-edgerunner` | Neural overload: a red trace splits into cyan and yellow bands. | More frequent bursts |
+
+Skynet Dark generates fictional diagnostic lines, not session or system data.
+New lines enter at the top and dim as they move down. The waveform keeps moving
+between lines. With enough room, a five-pixel-tall legend cycles through
+`SCAN`, `SYNC`, `ECHO` and `DATA`, and the side panel alternates between a
+spectrum and a branching circuit. Narrow layouts keep a short readout and wave.
+The regular Skynet palette keeps its single red scanner.
 
 Each strip uses its spinner's clock and the same effort and size limits as
 Doom below. Background counts come from pi-persona if present; they never start

@@ -4,9 +4,10 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { initTheme, type EntryRenderer, type ExtensionAPI, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
-import { backgroundAnsi, parseColor, styleText, type Component, type TextStyle, type TUI } from "@earendil-works/pi-tui";
+import { backgroundAnsi, Container, parseColor, styleText, type Component, type TextStyle, type TUI } from "@earendil-works/pi-tui";
 import pi1337 from "../src/index.ts";
 import { BUNDLED_THEMES } from "../src/config.ts";
+import { stripAnsi } from "../src/width.ts";
 import { ACTIVITY_ELAPSED_MS } from "../src/editor.ts";
 import { ACTIVITY_GRACE_MS, RUN_CLOCK_GRACE_MS } from "../src/tool-activity.ts";
 // Not a root export; the dist path is how test/preview.ts reaches host internals too.
@@ -30,7 +31,6 @@ async function fixture(t: TestContext, mode: "tui" | "rpc" | "json" | "print" = 
 	let oauth = false;
 	let editor: Component | undefined;
 	let avatar: Component | undefined;
-	let fire: Component | undefined;
 	let footer: (Component & { dispose?(): void }) | undefined;
 	let idle = true;
 	let renders = 0;
@@ -84,14 +84,11 @@ async function fixture(t: TestContext, mode: "tui" | "rpc" | "json" | "print" = 
 				editor = factory?.(tui, editorTheme, { matches: () => false });
 			},
 			getEditorComponent: () => editorFactory,
-			setWidget(key: string, factory: ((tui: TUI, theme: Theme) => Component) | undefined, options: { placement: string }) {
-				if (key === "pi1337-dynamic-effect") {
-					if (factory) assert.equal(options.placement, "aboveEditor");
-					fire = factory?.(tui, theme as unknown as Theme);
-				} else {
-					assert.equal(key, "pi1337-avatar");
-					avatar = factory?.(tui, theme as unknown as Theme);
-				}
+			setWidget(key: string, factory: ((tui: TUI, theme: Theme) => Component) | undefined) {
+				// The effect strip is part of the editor block, above the frame: never a widget,
+				// so no other extension's list can come between it and the box.
+				assert.equal(key, "pi1337-avatar");
+				avatar = factory?.(tui, theme as unknown as Theme);
 			},
 		},
 	} as unknown as ExtensionContext;
@@ -130,7 +127,23 @@ async function fixture(t: TestContext, mode: "tui" | "rpc" | "json" | "print" = 
 		cwd: dir,
 		setIdle(value: boolean) { idle = value; },
 		terminalWrites,
-		fire: () => fire?.render(100),
+		mountFullscreen() {
+			const slots = Array.from({ length: 7 }, () => new Container());
+			slots[4].addChild(editor!);
+			slots[6].addChild(footer!);
+			Object.assign(tui, { mode: "fullscreen", children: slots });
+			return slots[3];
+		},
+		/**
+		 * The effect rows that open the editor block, above the frame's top border;
+		 * undefined when the mounted component is not our framed editor (no top
+		 * border), which is also the only way another extension's editor shows none.
+		 */
+		fire: () => {
+			const rows = editor?.render(100) ?? [];
+			const top = rows.findIndex(row => /^\s*╭/.test(stripAnsi(row)));
+			return top < 0 ? undefined : rows.slice(0, top);
+		},
 		switchPalette(name: string) {
 			theme.name = name;
 			theme.sourcePath = join(import.meta.dirname, "..", "themes", name + ".json");
@@ -241,7 +254,7 @@ test("activity remains live across agent_end and compaction until Pi settles", a
 });
 
 for (const mode of ["rpc", "json", "print"] as const) {
-	test(`Doom never installs its fire widget in ${mode} mode`, async (t) => {
+	test(`Doom never paints its strip in ${mode} mode`, async (t) => {
 		const f = await fixture(t, mode, undefined, "1337-doom");
 		f.model.reasoning = true;
 		f.setThinking("max");
@@ -721,7 +734,7 @@ test("a thinking_level_select event repaints the top border with the new level, 
 
 for (const name of BUNDLED_THEMES) {
 	const { spinner: { intervalMs: interval } } = JSON.parse(readFileSync(join(import.meta.dirname, "..", "themes", name + ".pi1337"), "utf8"));
-	test(`${name}: the above-editor effect follows the live spinner, effort and lifecycle`, async t => {
+	test(`${name}: the editor-block effect follows the live spinner, effort and lifecycle`, async t => {
 		t.mock.timers.enable({ apis: ["setInterval"] });
 		let now = 0;
 		t.mock.method(performance, "now", () => now);
@@ -729,7 +742,7 @@ for (const name of BUNDLED_THEMES) {
 		f.switchPalette(name);
 		await f.flushTheme();
 		f.statuses.set("persona-background", "agents=2");
-		assert.equal(f.fire(), undefined, "background work alone starts nothing");
+		assert.deepEqual(f.fire(), [], "background work alone starts nothing: no rows open the block");
 		f.setThinking("high");
 		await f.emit("agent_start");
 		assert.deepEqual(f.fire(), [], "no effect for a non-reasoning model");
@@ -742,29 +755,32 @@ for (const name of BUNDLED_THEMES) {
 		assert.equal(f.renders(), before + 1);
 		const first = f.fire();
 		assert.equal(first?.length, 1);
-		assert.equal(f.fire(), first);
+		assert.deepEqual(f.fire(), first);
 		t.mock.timers.tick(5 * interval);
 		assert.equal(f.fire()?.length, 3);
-		assert.equal(f.render().length, 4);
+		const strip = f.fire()!;
+		const block = f.render();
+		assert.equal(block.length, 4 + strip.length, "the strip opens the editor block above the top border");
+		assert.deepEqual(block.slice(0, strip.length), strip, "the rows above the border are the strip, in order");
 		await f.emit("ui_prompt_start");
-		assert.equal(f.fire(), undefined);
+		assert.deepEqual(f.fire(), []);
 		await f.emit("ui_prompt_end");
 		assert.equal(f.fire()?.length, 1);
 		await f.emit("session_before_compact");
-		assert.equal(f.fire(), undefined);
+		assert.deepEqual(f.fire(), []);
 		await f.emit("session_compact");
 		t.mock.timers.tick(6 * interval);
 		const last = f.fire();
 		await f.emit("agent_settled", { aborted: false });
-		assert.equal(f.fire(), last);
+		assert.deepEqual(f.fire(), last);
 		now += 500;
 		assert.deepEqual(f.fire(), []);
 		await f.flushTheme();
-		assert.equal(f.fire(), undefined);
+		assert.deepEqual(f.fire(), []);
 		await f.emit("agent_start");
 		assert.equal(f.fire()?.length, 1);
 		await f.emit("agent_settled", { aborted: true });
-		assert.equal(f.fire(), undefined);
+		assert.deepEqual(f.fire(), []);
 	});
 }
 
@@ -784,13 +800,13 @@ test("theme settings change just dynamic effects, apply live, and persist across
 	assert.ok(f.fire()?.length);
 	await f.settings("Off");
 	assert.equal(JSON.parse(readFileSync(config, "utf8")).dynamicEffects, false);
-	assert.equal(f.fire(), undefined);
+	assert.deepEqual(f.fire(), []);
 	assert.match(f.text(), SPINNER, "spinner is independent");
 	for (const name of BUNDLED_THEMES) {
 		f.switchPalette(name);
 		await f.flushTheme();
 		t.mock.timers.tick(1400);
-		assert.equal(f.fire(), undefined);
+		assert.deepEqual(f.fire(), []);
 		if (name.startsWith("1337-skynet")) assert.match(f.text(), /[▲△]/, "the two-row spinner remains visible");
 	}
 	await f.settings("On");
@@ -806,7 +822,7 @@ test("theme settings change just dynamic effects, apply live, and persist across
 	await f.emit("agent_settled", { aborted: false });
 	await f.settings("Off");
 	await f.flushTheme();
-	assert.equal(f.fire(), undefined, "turning off cancels an outro");
+	assert.deepEqual(f.fire(), [], "turning off cancels an outro");
 });
 
 test("saved dynamicEffects:false disables every strip on load; doomFire remains independent", async t => {
@@ -814,12 +830,12 @@ test("saved dynamicEffects:false disables every strip on load; doomFire remains 
 	f.model.reasoning = true;
 	f.setThinking("max");
 	await f.emit("agent_start");
-	assert.equal(f.fire(), undefined);
+	assert.deepEqual(f.fire(), []);
 	await f.settings("On");
 	assert.ok(f.fire()?.length, "Doom-only opt-out doesn't hide Fallout");
 	f.switchPalette("1337-doom");
 	await f.flushTheme();
-	assert.equal(f.fire(), undefined, "global enable doesn't override an explicit doomFire:false");
+	assert.deepEqual(f.fire(), [], "global enable doesn't override an explicit doomFire:false");
 });
 
 test("a forced dynamic effect setting explains the lock without saving or toggling the frame", async t => {
@@ -831,7 +847,7 @@ test("a forced dynamic effect setting explains the lock without saving or toggli
 	assert.equal(f.dialogs.length, 0);
 	assert.match(f.notices.at(-1)![0], /PI_1337_DYNAMIC_EFFECTS/);
 	assert.equal(existsSync(join(f.cwd, "config.json")), false);
-	assert.equal(f.fire(), undefined);
+	assert.deepEqual(f.fire(), []);
 	assert.match(f.text(), SPINNER);
 });
 
@@ -863,15 +879,17 @@ test("Doom ignites on submission, follows live effort gradually and goes dark be
 	f.model.reasoning = true;
 	f.setThinking("max");
 	await f.emit("model_select");
-	assert.equal(f.fire(), undefined, "selecting effort while composing does not light a fire");
+	assert.deepEqual(f.fire(), [], "selecting effort while composing does not light a fire");
 	await f.emit("agent_start");
 	const ember = f.fire();
 	assert.equal(ember?.length, 1);
 	assert.match(ember![0].replace(/\x1b\[[0-9;]*m/g, ""), /^ +▄+$/);
-	assert.equal(f.render().length, 4, "fire is outside the editor's mouse and suggestion rows");
+	const block = f.render();
+	assert.equal(block.length, 4 + ember!.length, "the strip opens the editor block above the top border");
+	assert.deepEqual(block.slice(0, ember!.length), ember, "the rows above the border are the strip, in order");
 	const reads = f.thinkingReads();
 	const start = f.renders();
-	for (let i = 0; i < 10; i++) assert.equal(f.fire(), ember, "repaints cannot advance the flames");
+	for (let i = 0; i < 10; i++) assert.deepEqual(f.fire(), ember, "repaints cannot advance the flames");
 	t.mock.timers.tick(90); // the fixture has the default 90ms spinner
 	assert.equal(f.renders(), start + 1, "just the spinner timer");
 	assert.notDeepEqual(f.fire(), ember);
@@ -903,11 +921,67 @@ test("Doom ignites on submission, follows live effort gradually and goes dark be
 	now += 500;
 	assert.deepEqual(f.fire(), []);
 	await Promise.resolve();
-	assert.equal(f.fire(), undefined, "no static flames or reserved rows at rest");
+	assert.deepEqual(f.fire(), [], "no static flames at rest: nothing opens the block");
 	await f.emit("agent_start");
 	assert.deepEqual(f.fire(), ember, "a new submission starts cold even without an idle repaint");
 	await f.emit("agent_settled", { aborted: true });
-	assert.equal(f.fire(), undefined);
+	assert.deepEqual(f.fire(), []);
+});
+
+test("fullscreen: the editor measures live widgets only for an eligible strip", async t => {
+	t.mock.timers.enable({ apis: ["setInterval"] });
+	const f = await fixture(t, "tui", undefined, "1337-fallout");
+	const above = f.mountFullscreen();
+	let calls = 0;
+	above.addChild({ render() { calls++; return ["list"]; }, invalidate() {} });
+	f.render();
+	await f.emit("agent_start");
+	f.render();
+	assert.equal(calls, 0, "no measurement at rest or without reasoning");
+	f.model.reasoning = true;
+	f.setThinking("high");
+	await f.emit("model_select");
+	t.mock.timers.tick(500);
+	f.render(24);
+	assert.equal(calls, 0, "too narrow for the strip");
+	f.render(80);
+	assert.equal(calls, 1, "one height measurement per editor render");
+	await f.settings("Off");
+	f.render(80);
+	assert.equal(calls, 1, "no more measurements after disabling effects");
+});
+
+test("fullscreen: a live todo list can shrink the strip; a fade cannot reclaim space or light an invisible effect", async t => {
+	t.mock.timers.enable({ apis: ["setInterval"] });
+	let now = 0;
+	t.mock.method(performance, "now", () => now);
+	const f = await fixture(t, "tui", undefined, "1337-doom");
+	const above = f.mountFullscreen();
+	let height = 0;
+	above.addChild({ render: () => Array(height).fill("todo"), invalidate() {} });
+	f.model.reasoning = true;
+	f.setThinking("max");
+	await f.emit("agent_start");
+	t.mock.timers.tick(1000);
+	assert.equal(f.fire()?.length, 5);
+	height = 33; // 40 - 1 transcript - 4 frame - 33 todos
+	assert.equal(f.fire()?.length, 2);
+	await f.emit("agent_settled", { aborted: false });
+	height = 0;
+	now += 40;
+	assert.equal(f.fire()?.length, 2, "no growth on settlement when a widget disappears");
+	height = 36;
+	assert.deepEqual(f.fire(), []);
+	await Promise.resolve();
+	height = 0;
+	assert.deepEqual(f.fire(), []);
+	await f.emit("agent_start");
+	t.mock.timers.tick(1000);
+	height = 36;
+	assert.deepEqual(f.fire(), []);
+	await f.emit("agent_settled", { aborted: false });
+	height = 0;
+	assert.deepEqual(f.fire(), [], "an unpainted strip has no outro");
 });
 
 test("Doom cools on Pi frames after settlement without prolonging work or starting a timer", async (t) => {
@@ -922,13 +996,13 @@ test("Doom cools on Pi frames after settlement without prolonging work or starti
 	const lit = f.fire();
 	assert.equal(lit?.length, 5);
 	await f.emit("agent_end");
-	assert.equal(f.fire(), lit, "agent_end alone does not cool the fire");
+	assert.deepEqual(f.fire(), lit, "agent_end alone does not cool the fire");
 	const intervals = t.mock.method(globalThis, "setInterval");
 	const timeouts = t.mock.method(globalThis, "setTimeout");
 	await f.emit("agent_settled", { aborted: false });
 	assert.doesNotMatch(f.text(), SPINNER);
 	assert.match(f.avatar(), /idle/);
-	assert.equal(f.fire(), lit, "start at the last heat, not a cold frame");
+	assert.deepEqual(f.fire(), lit, "start at the last heat, not a cold frame");
 	const before = f.renders();
 	f.fire();
 	await Promise.resolve();
@@ -947,7 +1021,7 @@ test("Doom cools on Pi frames after settlement without prolonging work or starti
 	now += 60;
 	assert.deepEqual(f.fire(), [], "an expired frame takes no rows");
 	await Promise.resolve();
-	assert.equal(f.fire(), undefined, "remove the widget after painting, not inside render");
+	assert.deepEqual(f.fire(), [], "the cooled strip is dropped after its last frame, never inside a render");
 	const done = f.renders();
 	t.mock.timers.tick(1000);
 	await Promise.resolve();
@@ -968,7 +1042,7 @@ test("Doom: a new run supersedes queued ember cleanup and shutdown cancels a fad
 	await f.emit("agent_settled", { aborted: false });
 	now += 1000;
 	assert.deepEqual(f.fire(), []);
-	await f.emit("agent_start"); // before the old widget's cleanup microtask
+	await f.emit("agent_start"); // before the old strip's cleanup microtask
 	assert.deepEqual(f.fire(), first);
 	t.mock.timers.tick(900);
 	assert.equal(f.fire()?.length, 5);
@@ -990,7 +1064,7 @@ test("Doom: an invisible flame never flashes on settlement, and switching themes
 	f.setThinking("high");
 	await f.emit("agent_start");
 	await f.emit("agent_settled", { aborted: false });
-	assert.equal(f.fire(), undefined, "no fade for a run shorter than its first paint");
+	assert.deepEqual(f.fire(), [], "no fade for a run shorter than its first paint");
 	await f.emit("agent_start");
 	t.mock.timers.tick(900);
 	assert.equal(f.fire()?.length, 3);
@@ -998,10 +1072,10 @@ test("Doom: an invisible flame never flashes on settlement, and switching themes
 	assert.ok(f.fire()?.length);
 	f.switchPalette("1337-magma");
 	await f.flushTheme();
-	assert.equal(f.fire(), undefined);
+	assert.deepEqual(f.fire(), []);
 	f.switchPalette("1337-doom");
 	await f.flushTheme();
-	assert.equal(f.fire(), undefined, "returning to Doom at rest cannot revive the fade");
+	assert.deepEqual(f.fire(), [], "returning to Doom at rest cannot revive the fade");
 });
 
 test("Doom sums live persona work for wind but never ignites on background work alone", async (t) => {
@@ -1026,12 +1100,12 @@ test("Doom sums live persona work for wind but never ignites on background work 
 		const calm = f.fire();
 		f.statuses.set(status, "agents=3");
 		await f.emit("agent_settled", { aborted: false });
-		assert.equal(f.fire(), calm);
+		assert.deepEqual(f.fire(), calm);
 		now += 500;
 		assert.deepEqual(f.fire(), []);
 		await Promise.resolve();
 		t.mock.timers.tick(500);
-		assert.equal(f.fire(), undefined);
+		assert.deepEqual(f.fire(), []);
 		return { gust: gust!.join(""), calm: calm!.join("") };
 	};
 	const quiet = await run();
@@ -1099,17 +1173,17 @@ test("Doom is dark during prompts, compaction and non-reasoning work", async (t)
 	assert.equal(f.fire()?.length, 3);
 	await f.emit("ui_prompt_start");
 	t.mock.timers.tick(900);
-	assert.equal(f.fire(), undefined);
+	assert.deepEqual(f.fire(), []);
 	await f.emit("ui_prompt_end");
 	assert.equal(f.fire()?.length, 1);
 	await f.emit("session_before_compact");
 	t.mock.timers.tick(900);
-	assert.equal(f.fire(), undefined);
+	assert.deepEqual(f.fire(), []);
 	await f.emit("session_compact");
 	assert.equal(f.fire()?.length, 1);
 	await f.emit("agent_settled", { aborted: false });
 	await f.emit("session_before_compact");
-	assert.equal(f.fire(), undefined, "manual compaction has a spinner but no model run");
+	assert.deepEqual(f.fire(), [], "manual compaction has a spinner but no model run");
 });
 
 for (const [setting, tint] of [[undefined, "#11130f"], ["#234", "#223344"], ["off", undefined]] as const) {
@@ -1148,9 +1222,9 @@ test("Doom fire stays with its own frame across live palette switches, toggles, 
 	f.model.reasoning = true;
 	f.setThinking("high");
 	await f.emit("agent_start");
-	assert.equal(f.fire(), undefined);
+	assert.deepEqual(f.fire(), [], "a third-party palette has no effect");
 	f.switchPalette("1337-doom");
-	assert.equal(f.fire(), undefined, "no widget mutation during render");
+	assert.deepEqual(f.fire(), [], "no old colors before the deferred palette refresh");
 	await f.flushTheme();
 	assert.equal(f.fire()?.length, 1);
 	t.mock.timers.tick(500);
@@ -1160,7 +1234,7 @@ test("Doom fire stays with its own frame across live palette switches, toggles, 
 	assert.equal(f.fire()?.length, 1, "the switch starts the lava strip at its first frame");
 	f.switchPalette("third-party");
 	await f.flushTheme();
-	assert.equal(f.fire(), undefined);
+	assert.deepEqual(f.fire(), []);
 	f.switchPalette("1337-doom");
 	await f.flushTheme();
 	await f.toggle();
@@ -1186,7 +1260,7 @@ test("Doom fire yields on the first paint if the editor is displaced after the f
 	await f.flushTheme();
 	assert.equal(f.fire()?.length, 1);
 	f.installEditor(foreignEditor);
-	assert.equal(f.fire()?.length, 0, "do not decorate another editor while waiting for cleanup");
+	assert.equal(f.fire(), undefined, "a replacement editor is not ours: it renders no strip, even before the cleanup");
 	await f.flushTheme();
 	assert.equal(f.fire(), undefined);
 	assert.equal(f.footerText(), "foreign footer");
@@ -1198,7 +1272,7 @@ test("Doom fire can be disabled without losing the framed prompt", async (t) => 
 	f.model.reasoning = true;
 	f.setThinking("max");
 	await f.emit("agent_start");
-	assert.equal(f.fire(), undefined);
+	assert.deepEqual(f.fire(), [], "Doom's own opt-out hides its strip, palette and prompt intact");
 	assert.match(f.text(), /test-model · max/);
 });
 

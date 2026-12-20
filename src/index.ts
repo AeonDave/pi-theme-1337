@@ -75,7 +75,6 @@ useTerminalMetrics({
 	truncateToWidth: (text, max, ellipsis = "…") => piTruncateToWidth(text, max, ellipsis),
 });
 
-const EFFECT_WIDGET_KEY = "pi1337-dynamic-effect";
 const AVATAR_WIDGET_KEY = "pi1337-avatar";
 const AVATAR_COLS = 18; // max width of the avatar image, in terminal columns
 const AVATAR_ROWS = 10; // max height of the avatar image, in terminal rows
@@ -171,7 +170,14 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 	const draftTokens = draftTokensEnabled();
 	const doomFire = doomFireEnabled();
 	let dynamicEffects = dynamicEffectsEnabled();
-	let effectWidget: { step(): void; visible: boolean; settledAt?: number } | undefined;
+	// The live strip: stepped by the spinner, painted by the editor through getEffectRows.
+	let effectStrip: {
+		visible: boolean;
+		settledAt?: number;
+		queued: boolean;
+		step(): void;
+		rows(width: number, terminalRows: number, availableRows: () => number): string[];
+	} | undefined;
 	let fireWind: ReturnType<typeof createDoomWind> | undefined;
 	const header = headerEnabled() ? createHeaderController({ maxWidth, minMargin: MIN_MARGIN }) : undefined;
 	const gitReader = gitStatusEnabled() ? createGitStatusReader((...args) => pi.exec(...args)) : undefined;
@@ -466,8 +472,9 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 		avatarShown = true;
 	};
 
-	// Text widget, not part of the editor: its height never enters Pi's mouse
-	// coordinates, suggestion indices or the editor's raw-layout cache.
+	// The effect opens the editor's block (FramedEditorDeps.getEffectRows): it is
+	// never a widget, so no other extension's list can come between the strip and
+	// the box, and none of it enters the base editor's layout or row indices.
 	const updateEffect = (ctx: ExtensionContext, reset = false): void => {
 		if (!ctx.hasUI || ctx.mode !== "tui") return;
 		const palette = ctx.ui.theme.name;
@@ -476,25 +483,29 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 		if (effect !== "Doom fire") fireWind = undefined;
 		const canShow = mounted && !waitingForUser && !compacting;
 		if (!canShow || !runActive) {
-			// The widget can pause while the same background jobs continue.
+			// The strip can pause while the same background jobs continue.
 			if (!mounted || !footerData?.getExtensionStatuses().get(BACKGROUND_STATUS_KEY)) fireWind = undefined;
-			if (canShow && !reset && effectWidget?.settledAt !== undefined) return;
-			if (effectWidget) ctx.ui.setWidget(EFFECT_WIDGET_KEY, undefined);
-			effectWidget = undefined;
+			if (canShow && !reset && effectStrip?.settledAt !== undefined) return;
+			effectStrip = undefined;
 			return;
 		}
 		// An agent_end followed by a retry is still the same effect. A fresh
-		// widget starts cold even if no frame was painted between two runs.
-		if (effectWidget && effectWidget.settledAt === undefined && !reset) return;
-		ctx.ui.setWidget(EFFECT_WIDGET_KEY, (tui, theme) => {
-			// Only Doom samples wind; keep its direction across pauses in the same batch.
-			const strip = createDynamicEffect(effect, theme, maxWidth, MIN_MARGIN,
-				tasks => (fireWind ??= createDoomWind(Math.random))(tasks), paintedBackground);
-			// pi-persona may update counts without a Pi event. Sample only on
-			// the spinner's clock, never on a paint; parse just the changes.
-			let lastStatus: string | undefined;
-			let tasks = 0;
-			const step = () => {
+		// strip starts cold even if no frame was painted between two runs.
+		if (effectStrip && effectStrip.settledAt === undefined && !reset) return;
+		// Only Doom samples wind; keep its direction across pauses in the same batch.
+		const seed = effect === "Diagnostic HUD" ? Math.floor(Math.random() * 0x100000000) : 0;
+		const strip = createDynamicEffect(effect, ctx.ui.theme, maxWidth, MIN_MARGIN,
+			tasks => (fireWind ??= createDoomWind(Math.random))(tasks), paintedBackground, seed);
+		// pi-persona may update counts without a Pi event. Sample only on
+		// the spinner's clock, never on a paint; parse just the changes.
+		let lastStatus: string | undefined;
+		let tasks = 0;
+		let fadeLimit = 0;
+		const state: NonNullable<typeof effectStrip> = {
+			visible: false,
+			settledAt: undefined,
+			queued: false,
+			step() {
 				const status = footerData?.getExtensionStatuses().get(BACKGROUND_STATUS_KEY);
 				if (status !== lastStatus) {
 					lastStatus = status;
@@ -502,41 +513,36 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 					tasks = work ? work.agents + work.monitors + work.timers + work.scripts : 0;
 				}
 				strip.step(ctx.model?.reasoning === true ? cachedThinkingLevel : undefined, tasks);
-			};
-			const widget: NonNullable<typeof effectWidget> = { step, visible: false };
-			effectWidget = widget;
-			step();
-			let queued = false;
-			return {
-				invalidate: strip.invalidate,
-				render(width) {
-					// The footer observer may already be gone when we lose the editor.
-					if (editorDisplaced(ctx)) {
-						scheduleDisplacementCheck(ctx);
-						return [];
-					}
-					if (widget !== effectWidget || ctx.ui.theme.name !== palette) return [];
-					const { settledAt } = widget;
-					const rows = strip.render(width, tui.terminal.rows, settledAt === undefined ? 0 : performance.now() - settledAt);
-					widget.visible = rows.length > 0;
-					// The spinner is already stopped. Ask Pi for frames only while
-					// the strip fades. Never change the widget tree during a paint.
-					if (settledAt !== undefined && !queued) {
-						queued = true;
-						queueMicrotask(() => {
-							queued = false;
-							if (widget !== effectWidget) return;
-							if (widget.visible) tui.requestRender();
-							else {
-								effectWidget = undefined;
-								ctx.ui.setWidget(EFFECT_WIDGET_KEY, undefined);
-							}
-						});
-					}
-					return rows;
-				},
-			};
-		}, { placement: "aboveEditor" });
+			},
+			rows(width, terminalRows, availableRows) {
+				// A live palette switch is noticed only after the render that shows it.
+				if (effectStrip !== state || ctx.ui.theme.name !== palette) return [];
+				const { settledAt } = state;
+				const elapsed = settledAt === undefined ? 0 : performance.now() - settledAt;
+				const wanted = strip.desiredRows(width, terminalRows, elapsed);
+				const room = wanted ? Math.min(wanted, availableRows()) : 0;
+				// Closing a tall widget at settlement must not expand the last
+				// painted strip. Cap the source, not the progressively dimmed output.
+				const limit = settledAt === undefined ? room : Math.min(room, fadeLimit);
+				const rows = strip.render(width, terminalRows, elapsed, limit);
+				fadeLimit = settledAt === undefined ? rows.length : limit;
+				state.visible = rows.length > 0;
+				// The spinner is already stopped. Ask Pi for frames only while
+				// the strip fades; the state goes once nothing is left to paint.
+				if (settledAt !== undefined && !state.queued) {
+					state.queued = true;
+					queueMicrotask(() => {
+						state.queued = false;
+						if (effectStrip !== state) return;
+						if (state.visible) requestRender();
+						else effectStrip = undefined;
+					});
+				}
+				return rows;
+			},
+		};
+		effectStrip = state;
+		state.step();
 	};
 
 	// Pi exposes no theme-change event, so a live `/settings` switch would otherwise
@@ -695,7 +701,7 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 		if (ctx.ui.theme.sourcePath !== themeConfigSource) scheduleThemeConfigRefresh(ctx);
 		if (titleOn && (desiredTitleLabel() !== titleLabel || desiredTitleBackground() !== titleBackground)) scheduleTitleRefresh(ctx);
 		// A background batch may end between turns, when there is no fire tick.
-		if (fireWind && (!effectWidget || !runActive) && !data?.getExtensionStatuses().get(BACKGROUND_STATUS_KEY)) fireWind = undefined;
+		if (fireWind && (!effectStrip || !runActive) && !data?.getExtensionStatuses().get(BACKGROUND_STATUS_KEY)) fireWind = undefined;
 		if (data) syncPersonaCost(data);
 	};
 
@@ -763,7 +769,7 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 		const profile = themeConfig.spinner ?? DEFAULT_SPINNER;
 		timer = setInterval(() => {
 			spin = (spin + 1) % profile.frames.length;
-			effectWidget?.step();
+			effectStrip?.step();
 			requestRender();
 		}, profile.intervalMs);
 	};
@@ -967,6 +973,8 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 				spinnerColor: () => (themeConfig.spinner ?? DEFAULT_SPINNER).color,
 				spinnerHeight: () => (themeConfig.spinner ?? DEFAULT_SPINNER).height,
 				spinnerColumns: () => (themeConfig.spinner ?? DEFAULT_SPINNER).columns,
+				// The strip opens the editor block, above the top border.
+				getEffectRows: (width, terminalRows, availableRows) => effectStrip?.rows(width, terminalRows, availableRows) ?? [],
 				onFrameRender: () => observeUnownedFrame(ctx),
 				bindTui: (tui) => {
 					activeTui = tui;
@@ -1148,7 +1156,7 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 	pi.on("agent_settled", (event, ctx) => {
 		refreshGit(ctx, true);
 		// Only a painted strip gets an outro. Escape and teardown stay immediate.
-		if (!event.aborted && effectWidget?.visible) effectWidget.settledAt = performance.now();
+		if (!event.aborted && effectStrip?.visible) effectStrip.settledAt = performance.now();
 		runActive = false;
 		compacting = false;
 		activityTracker?.clear();

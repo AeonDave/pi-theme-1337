@@ -81,6 +81,7 @@ pi-1337/
     ├── architecture.test.ts # source guards: footer render stays pure, quota stays pure and cached, avatar uses Pi's Image
     ├── host.test.ts      # the pinned Pi release loads the package and every palette
     ├── package.test.ts   # manifest and lockfile identity agree
+    ├── squeeze.test.ts   # real Pi dock: decoration yields before widgets, frame, cursor or autocomplete
     ├── parity.ts         # NOT in `npm test`: frames pi's real editor, measures with pi-tui
     └── preview.ts        # NOT in `npm test`: `npm run preview` paints a sample session in any palette
 ```
@@ -185,6 +186,28 @@ box **and** the fixed prompt gutter shift it correctly — no cursor math needed
   `applyCompletion` also invalidates the layout and draft estimate, since Pi can
   resolve a unique Tab match after a paint. A bare narrow render drops the framed
   layout so Pi restores its mouse coordinates when the terminal widens.
+  The palette's dynamic effect opens the editor's block: `FramedEditor.render`
+  calls `getEffectRows(width, terminalRows, availableRows)` once per framed render and puts the rows
+  above the top border. It is never a `setWidget`: Pi orders above-editor widgets
+  by registration, with no priority, so a todos or agents list registered later
+  would come between a separate widget and the box. The pure effect modules
+  style and bound the rows; they never enter the base editor's raw layout, and a
+  missing hook or the narrow fallback renders exactly as before. `handleMouse`
+  shifts `y` by the height the last render painted at that width (not a tick that
+  has not been painted yet; a width never painted shifts nothing), so a click
+  lands where it would without a strip and a click on the strip only focuses the
+  editor.
+  **The decoration yields first.** Pi's fullscreen layout flattens the editor
+  container before clipping it. Reserve the complete frame (including any
+  suggestions), one transcript row and all other dock entries before adding
+  effects. Measure only for an eligible strip, via the public sibling
+  containers in Pi's mounted order, never the chat document or editor. No
+  guessing from terminal height alone, no mutating foreign components and
+  no reading private layout caches. On an unfamiliar fullscreen mount or a
+  failed measurement, omit the strip. Under pressure the result with no spare
+  rows must equal the effects-off layout, including Pi's own clipping. The
+  last visible strip may fade but must not grow when a widget disappears.
+  `test/squeeze.test.ts` uses Pi's viewport and editor container to pin this.
   On the current host it forwards `handleMouse`,
   invalidating cursor/handled changes but not unhandled press/drag/release events
   owned by terminal text selection. Editing, autocomplete, history, and keybindings

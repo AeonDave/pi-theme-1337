@@ -28,7 +28,7 @@ Cyber uses periwinkle text, electric-cyan accents, lavender keywords, and blue-i
 
 The Edgerunner variant takes visual direction from the Blender theme [Cyberpunk2077 by mamane-kabirou](https://extensions.blender.org/themes/cyberpunk2077/). The reference screenshots combine dark burgundy-red surfaces and muted red interface text with yellow labels and cyan highlights. The terminal palette interprets those color relationships with a muted red body (`#ff8995`), yellow titles (`#ffe65a`), cyan accent (`#00e6e6`), and burgundy-black surfaces; it does not reuse the Blender theme's XML.
 
-Doom pairs warm sand with cool olive steel. Unlike Magma's coral and cyan or Skynet's red HUD, it uses rust-orange for the interface, acid green for success, and violet and steel blue for functions and types. Its [fire](theme-motion.md#doom-fire) is a text widget, not a background image.
+Doom pairs warm sand with cool olive steel. Unlike Magma's coral and cyan or Skynet's red HUD, it uses rust-orange for the interface, acid green for success, and violet and steel blue for functions and types. Its [fire](theme-motion.md#doom-fire) is drawn from text and block glyphs in the editor's own block, not a background image.
 
 Neon combines violet and hot pink with cyan syntax; Fallout stays yellow-lime rather than emerald. Magma pairs molten coral-orange with cyan accents on warm charcoal. Skynet follows the Terminator 2 diagnostic view: warm-white HUD text over red-tinted black footage, with crimson accents. Skynet Dark retains a red body on near-black surfaces as a separate palette. These are color interpretations of the references, not exact scene or hardware reproductions.
 

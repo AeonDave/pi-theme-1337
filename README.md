@@ -65,7 +65,7 @@ With `pi-persona`, the status row shows your active persona and the summary repo
 | `1337-doom` | Sand on dark olive steel, rust-orange accents, acid green and violet. [Animated fire](#doom-fire) follows thinking effort. |
 | `1337-fallout` | Yellow-lime Pip-Boy phosphor with glowing Geiger pulses and fading rings. |
 | `1337-skynet` | Warm-white Terminator HUD with red accents on red-tinted black. |
-| `1337-skynet-dark` | Deep red lettering on near-black. |
+| `1337-skynet-dark` | Deep red lettering on near-black. A scrolling diagnostic HUD pairs synthetic readouts with pixel waveforms and circuit diagrams. |
 
 ## Use
 

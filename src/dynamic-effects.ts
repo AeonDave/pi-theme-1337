@@ -3,6 +3,7 @@ import type { Color } from "@earendil-works/pi-tui";
 import { createDoomFire, type createDoomWind } from "./doom-fire.ts";
 import { createEffectStrip, MAX_EFFECT_COLUMNS, rgb, tickRandom, type StripSource } from "./effect-strip.ts";
 import { paletteEffect } from "./palette-effects.ts";
+import { diagnosticHud } from "./diagnostic-hud.ts";
 
 export function effectForTheme(name: string | undefined) {
 	switch (name) {
@@ -16,7 +17,7 @@ export function effectForTheme(name: string | undefined) {
 		case "1337-poison": return "Toxic mist";
 		case "1337-magma": return "Lava flow";
 		case "1337-skynet": return "Red scanner";
-		case "1337-skynet-dark": return "Twin scanner";
+		case "1337-skynet-dark": return "Diagnostic HUD";
 		case "1337-doom": return "Doom fire";
 		case "1337-fallout": return "Geiger glow";
 		case "1337-cyberpunk-2077": return "Chroma tear";
@@ -27,10 +28,11 @@ export function effectForTheme(name: string | undefined) {
 type Effect = NonNullable<ReturnType<typeof effectForTheme>>;
 
 export function createDynamicEffect(effect: Effect, theme: Pick<Theme, "style">, maxWidth: number, minMargin: number,
-	wind: ReturnType<typeof createDoomWind>, backdrop?: Color) {
+	wind: ReturnType<typeof createDoomWind>, backdrop?: Color, seed = 0) {
 	if (effect === "Doom fire") return createDoomFire(theme, maxWidth, minMargin, wind, backdrop);
 	let source: StripSource;
 	switch (effect) {
+		case "Diagnostic HUD": source = diagnosticHud(seed); break;
 		case "Geiger glow": source = geigerGlow(); break;
 		case "Chroma tear": source = chromaTear(false); break;
 		case "Neural overload": source = chromaTear(true); break;

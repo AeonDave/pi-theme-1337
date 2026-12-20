@@ -22,7 +22,7 @@ import {
 	type ExtensionContext,
 	type KeybindingsManager,
 } from "@earendil-works/pi-coding-agent";
-import type { Color, EditorTheme, TUI, TuiMouseEvent, TuiMouseEventResult } from "@earendil-works/pi-tui";
+import type { Color, Container, EditorTheme, TUI, TuiMouseEvent, TuiMouseEventResult } from "@earendil-works/pi-tui";
 import {
 	bashInputMode,
 	type BashInputMode,
@@ -128,6 +128,15 @@ export interface FramedEditorDeps {
 	spinnerHeight?: () => number;
 	/** Active theme's fixed indicator width; absent legacy callers keep one cell. */
 	spinnerColumns?: () => number;
+	/**
+	 * Rows of the palette's dynamic effect. Ask for the dock budget only when
+	 * there is a strip to draw; do not measure other slots on idle keystrokes.
+	 * Styled, never wider than the width, or nothing. They open the editor's block
+	 * above the top border, so the strip stays attached to the box under every
+	 * other extension's widget. The base editor keeps its own row indices; mouse
+	 * rows are shifted by the height the last render painted (see handleMouse).
+	 */
+	getEffectRows?: (width: number, terminalRows: number, availableRows: () => number) => readonly string[];
 	/** Cheap render-time signal for state whose usual footer observer may be gone. */
 	onFrameRender?: () => void;
 	/** Hand the live TUI back so the spinner timer can request renders. */
@@ -155,6 +164,9 @@ class FramedEditor extends CustomEditor {
 		| undefined;
 	private draftBashMode: BashInputMode | undefined;
 	private draftLabelCache: string | undefined;
+	/** Height on screen, not the target of an unpainted animation tick. */
+	private paintedEffect: { width: number; height: number } | undefined;
+	private measuringDock = false;
 
 	constructor(tui: TUI, theme: EditorTheme, keybindings: KeybindingsManager, private readonly deps: FramedEditorDeps) {
 		super(tui, theme, keybindings, { paddingX: 1 });
@@ -267,11 +279,45 @@ class FramedEditor extends CustomEditor {
 		// The framed component is laid out at terminal width, while Editor.handleMouse
 		// expects coordinates in the reduced raw-editor viewport.
 		const frameLeft = leftMargin + 1 + GUTTER; // margin + left rail + left gutter
-		// The frame keeps both content and autocomplete at the base editor's row
-		// indices; only the horizontal viewport differs.
-		const result = base.call(this, { ...event, x: mouse.x - frameLeft, width: editorWidth });
+		// Map against the last painted strip, including its dock limit. Negative
+		// rows use Pi's focus-only border behavior; drags stay with selection.
+		const effect = this.paintedEffect?.width === mouse.width ? this.paintedEffect.height : 0;
+		const y = Number.isFinite(event.y) ? event.y - effect : 0;
+		const result = base.call(this, { ...event, x: mouse.x - frameLeft, width: editorWidth, y });
 		if (event.type === "click" || result !== undefined) this.invalidateRawRenderCache();
 		return result;
+	}
+
+	/**
+	 * Pi 1.10 flattens the editor into one dock leaf. Reserve the complete frame
+	 * (including any menu) and the transcript's one-row minimum BEFORE Pi can
+	 * shrink that leaf. InteractiveMode mounts the same public containers, in
+	 * this order, in TUI.children and createChatViewport. Only measure dock
+	 * siblings; never render the document or enter the editor recursively.
+	 */
+	private effectBudget(width: number, framedRows: number): number {
+		if (this.tui.mode !== "fullscreen") return Infinity;
+		if (this.measuringDock) return 0;
+		const slots = this.tui.children;
+		if (slots?.length !== 7) return 0;
+		const [, pending, status, above, editor, below, footer] = slots;
+		const mounted = (editor as Partial<Container>)?.children;
+		if (mounted?.length !== 1 || mounted[0] !== this) return 0;
+		let spare = this.tui.terminal.rows - 1 - framedRows;
+		this.measuringDock = true;
+		try {
+			// As in Pi's own sizing pass, use public render output, never a
+			// private layout cache. Widgets can change height in place.
+			for (const slot of [above, pending, status, below, footer]) {
+				if (spare <= 0 || slot === editor || slot === slots[0]) return 0;
+				spare -= slot.render(width).length;
+			}
+			return Math.max(0, spare);
+		} catch {
+			return 0; // Unmeasurable dock: omit decoration, not the prompt.
+		} finally {
+			this.measuringDock = false;
+		}
 	}
 
 	render(width: number): string[] {
@@ -287,6 +333,7 @@ class FramedEditor extends CustomEditor {
 			// The bare render changes Pi's wrap width and scroll offset for clicks.
 			// Returning to the frame must also restore those host-side coordinates.
 			this.invalidateRawRenderCache();
+			this.paintedEffect = undefined;
 			return super.render(width);
 		}
 
@@ -313,7 +360,10 @@ class FramedEditor extends CustomEditor {
 				raw,
 			};
 		}
-		if (raw.length < 2) return raw;
+		if (raw.length < 2) {
+			this.paintedEffect = undefined;
+			return raw;
+		}
 
 		const theme = ctx.ui.theme;
 		const border = (s: string) => theme.fg("muted", s);
@@ -524,7 +574,7 @@ class FramedEditor extends CustomEditor {
 			...(levelTail ? [{ flex: model, post: levelTail }] : []),
 			{ flex: model },
 		];
-		return frameEditor(raw, {
+		const framed = frameEditor(raw, {
 			boxWidth,
 			leftMargin,
 			style: ROUNDED,
@@ -539,6 +589,9 @@ class FramedEditor extends CustomEditor {
 			statusOverlay,
 			statusRight,
 		});
+		const effect = this.deps.getEffectRows?.(width, this.tui.terminal.rows, () => this.effectBudget(width, framed.length)) ?? [];
+		this.paintedEffect = effect.length ? { width, height: effect.length } : undefined;
+		return effect.length ? [...effect, ...framed] : framed;
 	}
 }
 

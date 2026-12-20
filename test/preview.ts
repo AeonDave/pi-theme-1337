@@ -285,7 +285,7 @@ function editorScene(s: Session, width: number): Lines {
 	const runClock = createRunClock(); // started for 6g only: the earlier frames show the tool label alone
 	let working = false;
 	const now = 70_000; // injected clock: every call below has outlived the grace period
-	const make = (options: { reasoning: boolean; level?: string; persona?: string; delta?: string; maxWidth?: number; provider?: string; id?: string; quota?: QuotaView; session?: string }) => {
+	const make = (options: { reasoning: boolean; level?: string; persona?: string; delta?: string; maxWidth?: number; provider?: string; id?: string; quota?: QuotaView; session?: string; effectRows?: (width: number, terminalRows: number) => string[] }) => {
 		const editor = makeFramedEditorFactory({
 			ctx: { cwd: CWD, model: { id: options.id ?? "claude-opus-4-8", provider: options.provider ?? "anthropic", reasoning: options.reasoning }, ui: { theme: s.theme } } as unknown as ExtensionContext,
 			getThinkingLevel: () => options.level ?? "high",
@@ -306,6 +306,7 @@ function editorScene(s: Session, width: number): Lines {
 			spinnerColor: () => s.spinner.color,
 			spinnerHeight: () => s.spinner.height,
 			spinnerColumns: () => s.spinner.columns,
+			getEffectRows: options.effectRows,
 			bindTui() {},
 			maxWidth: options.maxWidth ?? MAX_WIDTH,
 			minMargin: MIN_MARGIN,
@@ -365,11 +366,11 @@ function editorScene(s: Session, width: number): Lines {
 		working = true;
 		runClock.start(now - 45_000);
 		for (const level of ["low", "medium", "high", "xhigh", "max"]) {
-			const editor = make({ reasoning: true, level });
 			// Each successive effort adds two half-cell ticks.
 			strip.step(level);
 			strip.step(level);
-			out.push(...caption(s, width, `6l. ${effect}: ${level}`), ...strip.render(width, 40), ...editor.render(width));
+			// The strip opens the editor block, above the top border: as in Pi.
+			frame(make({ reasoning: true, level, effectRows: (columns, rows) => strip.render(columns, rows) }), `6l. ${effect}: ${level}`);
 		}
 	}
 	return out;

@@ -11,9 +11,12 @@ const EMPTY: string[] = [];
 /** Bottom-up half-cell coordinates. No color means the terminal backdrop. */
 type Pixel = (x: number, y: number) => Color | undefined;
 
+// Optional generated, single-column text at the left of each row (top first).
+type StripFrame = Pixel | { pixel: Pixel; labels: { text: string; fg: Color }[] };
+
 export interface StripSource {
 	step(tasks: number, height: number, tick: number): void;
-	frame(width: number, height: number, tick: number, loss: number): Pixel;
+	frame(width: number, height: number, tick: number, loss: number): StripFrame;
 }
 
 export function rgb(value: number): Color {
@@ -27,14 +30,22 @@ export function tickRandom(tick: number) {
 }
 
 // Run-length encode adjacent equal color pairs, keeping the tint in every gap.
-function paint(theme: Pick<Theme, "style">, pixel: Pixel, width: number, left: number, height: number, loss: number, backdrop?: Color): string[] {
+function paint(theme: Pick<Theme, "style">, frame: StripFrame, width: number, left: number, height: number, loss: number, backdrop?: Color): string[] {
 	const rows: string[] = [];
 	const visible = Math.ceil(height * (1 - loss));
+	const pixel = typeof frame === "function" ? frame : frame.pixel;
+	const labels = typeof frame === "function" ? undefined : frame.labels;
 	for (let y = 2 * Math.floor((visible - 1) / 2); y >= 0; y -= 2) {
 		const topAt = (x: number) => y + 1 < visible ? pixel(x, y + 1) : undefined;
-		let lit = false;
+		const label = labels?.[rows.length];
+		let lit = !!label;
 		let line = " ".repeat(left);
-		for (let x = 0; x < width;) {
+		const startColumn = label ? visibleWidth(label.text) : 0;
+		if (label) {
+			if (startColumn > width) return EMPTY;
+			line += theme.style(label.text, { fg: label.fg, bg: backdrop });
+		}
+		for (let x = startColumn; x < width;) {
 			const top = topAt(x);
 			const bottom = pixel(x, y);
 			if (top || bottom) lit = true;
@@ -57,6 +68,11 @@ function paint(theme: Pick<Theme, "style">, pixel: Pixel, width: number, left: n
 export function createEffectStrip(theme: Pick<Theme, "style">, maxWidth: number, minMargin: number, source: StripSource, backdrop?: Color) {
 	let tick = 0;
 	let pixels = 0;
+	// Check eligibility before asking the host to measure any dock siblings.
+	const desiredRows = (columns: number, terminalRows: number, elapsed = 0) => {
+		if (!pixels || elapsed >= FADE_MS || !Number.isSafeInteger(columns) || chooseBox(columns, maxWidth, minMargin).boxWidth < 24) return 0;
+		return Math.max(0, Math.min(Math.ceil(pixels / 2), Math.floor((terminalRows - 9) / 3)));
+	};
 	let previous: { width: number; height: number; left: number; loss: number; rows: string[] } | undefined;
 	return {
 		step(level: string | undefined, tasks = 0) {
@@ -66,14 +82,14 @@ export function createEffectStrip(theme: Pick<Theme, "style">, maxWidth: number,
 			source.step(tasks, pixels, tick);
 			previous = undefined;
 		},
+		desiredRows,
 		invalidate() { previous = undefined; },
-		render(columns: number, terminalRows: number, elapsed = 0): string[] {
-			if (elapsed >= FADE_MS) return EMPTY;
+		render(columns: number, terminalRows: number, elapsed = 0, availableRows = Infinity): string[] {
+			// Recompose at the smaller height rather than cutting off HUD labels or flame bases.
+			const height = Math.min(pixels, 2 * desiredRows(columns, terminalRows, elapsed), 2 * Math.floor(availableRows));
+			if (!(height > 0)) return EMPTY;
 			const loss = Math.floor(Math.max(0, elapsed) * FADE_STEPS / FADE_MS) / FADE_STEPS;
-			// Leave room for chat and the editor: one row per three lines beyond nine.
-			const height = Math.min(pixels, 2 * Math.floor((terminalRows - 9) / 3));
 			const { boxWidth } = chooseBox(columns, maxWidth, minMargin);
-			if (!Number.isSafeInteger(columns) || !(height > 0) || boxWidth < 24) return EMPTY;
 			const width = Math.min(boxWidth, MAX_EFFECT_COLUMNS);
 			const left = Math.floor((columns - width) / 2);
 			if (previous?.width === width && previous.height === height && previous.left === left && previous.loss === loss) return previous.rows;

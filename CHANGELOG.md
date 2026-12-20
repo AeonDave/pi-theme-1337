@@ -3,8 +3,9 @@
 ## [Unreleased]
 
 - Add Geiger glow to Fallout and short chromatic glitches to both Cyberpunk palettes. Like Doom fire, they follow thinking effort and optional background work.
-- Add motion effects to the other eleven bundled palettes, with background work speeding their motion without adding rows.
+- Add motion effects to the other eleven bundled palettes, including a red scanner in Skynet and a scrolling diagnostic HUD with pixel plots in Skynet Dark. Background work speeds up their motion without adding rows.
 - Add `/theme-1337 settings` to save a single **Dynamic effects** preference for all 15 palettes. Use `"dynamicEffects": false` or `PI_1337_DYNAMIC_EFFECTS=off` to hide the strips without disabling the spinner.
+- Keep effects between above-editor widgets and the prompt. In fullscreen they shrink or disappear before displacing the frame, status or suggestions. Mouse clicks follow the visible height.
 
 ## [0.8.0] - 2026-12-16
 

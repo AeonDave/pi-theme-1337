@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import { CustomEditor, Theme } from "@earendil-works/pi-coding-agent";
-import { visibleWidth, truncateToWidth } from "@earendil-works/pi-tui";
+import { Container, visibleWidth, truncateToWidth } from "@earendil-works/pi-tui";
 import type { ExtensionContext, KeybindingsManager } from "@earendil-works/pi-coding-agent";
 import type { EditorTheme, TUI, TuiMouseEvent, TuiMouseEventResult } from "@earendil-works/pi-tui";
 import { ACTIVITY_ELAPSED_MS, ACTIVITY_MIN_COLUMNS, makeFramedEditorFactory, SESSION_MIN_COLUMNS } from "../src/editor.ts";
@@ -1756,6 +1756,133 @@ test("a quota text is whole or absent at every width, with or without usage, cos
 				}
 			}
 		}
+	} finally {
+		useTerminalMetrics();
+	}
+});
+
+
+function effectFixture(getEffectRows?: (width: number, terminalRows: number) => string[]) {
+	const ctx = { cwd: "/work/repo", model: undefined, ui: { theme: { fg: (_role: string, text: string) => text } } } as unknown as ExtensionContext;
+	const tui = { terminal: { rows: 40, columns: 140 }, requestRender() {} } as unknown as TUI;
+	const theme = { borderColor: identity, selectList: { text: identity, selectedText: identity, description: identity, selectedDescription: identity, scrollIndicator: identity } } as unknown as EditorTheme;
+	return makeFramedEditorFactory({
+		ctx, getPersona: () => undefined, getSessionName: () => undefined, getContextUsage: () => undefined,
+		getCost: () => "", isWorking: () => true, spinnerFrame: () => "⠹", getEffectRows, bindTui() {}, maxWidth: 100, minMargin: 2,
+	})(tui, theme, { matches: () => false } as unknown as KeybindingsManager);
+}
+
+const effectClick = (y: number, width = 120): TuiMouseEvent =>
+	({ type: "click", button: "left", x: 20, y, width, height: 40, screenX: 20, screenY: y, shift: false, alt: false, ctrl: false });
+
+const PROMPT = "first line\nsecond line is long enough to wrap inside the framed editor viewport at this width\nthird line";
+
+test("effect rows open the editor block above the top border, leaving the frame and its raw layout untouched", () => {
+	const seen: [number, number][] = [];
+	let effect: string[] = [];
+	const editor = effectFixture((width, rows) => { seen.push([width, rows]); return effect; });
+	const bare = effectFixture();
+	for (const each of [editor, bare]) each.setText(PROMPT);
+	const originalRender = CustomEditor.prototype.render;
+	let baseRenders = 0;
+	CustomEditor.prototype.render = function (width: number): string[] {
+		baseRenders++;
+		return originalRender.call(this, width);
+	};
+	try {
+		const plain = editor.render(120);
+		assert.deepEqual(plain, bare.render(120), "no effect rows: byte-identical to an editor without the hook");
+		assert.deepEqual(seen, [[120, 40]], "one read per render, with the render width and the terminal height");
+		const layouts = baseRenders;
+		for (const rows of [["  ▄▄██▄  ", "   █▀▀   "], ["      █  "], []]) {
+			effect = rows;
+			const framed = editor.render(120);
+			assert.deepEqual(framed.slice(rows.length), plain, `${rows.length} effect rows: the frame below stays byte-identical`);
+			assert.deepEqual(framed.slice(0, rows.length), rows);
+		}
+		assert.equal(baseRenders, layouts, "a changing effect never re-wraps the prompt");
+		editor.render(9);
+		assert.deepEqual(editor.render(9), bare.render(9), "the narrow fallback carries no effect rows");
+		assert.equal(seen.length, 4, "one read per framed render, none in the fallback");
+	} finally {
+		CustomEditor.prototype.render = originalRender;
+	}
+});
+
+test("a click under the effect rows lands where it would without them; the rows themselves only focus", () => {
+	for (const height of [1, 2, 5]) {
+		let effect: string[] = [];
+		const editor = effectFixture(() => effect);
+		const bare = effectFixture();
+		for (const each of [editor, bare]) each.setText(PROMPT);
+		assert.deepEqual(editor.render(120), bare.render(120));
+		bare.handleMouse(effectClick(1));
+		editor.handleMouse(effectClick(1));
+		assert.deepEqual(editor.getCursor(), bare.getCursor(), "no rows yet: the same click, the same cursor");
+		effect = Array.from({ length: height }, () => "  ▄█▄  ");
+		editor.render(120);
+		for (const row of [1, 2, 3, 4]) {
+			bare.handleMouse(effectClick(row));
+			editor.handleMouse(effectClick(height + row));
+			assert.deepEqual(editor.getCursor(), bare.getCursor(), `${height} effect rows: block row ${row} is frame row ${row}`);
+		}
+		const cursor = editor.getCursor();
+		assert.equal(editor.handleMouse(effectClick(height - 1))?.focus, true, "a click on the effect focuses the editor");
+		assert.equal(editor.handleMouse(effectClick(0))?.handled, true);
+		assert.deepEqual(editor.getCursor(), cursor, "without moving the cursor");
+		for (const type of ["press", "drag", "release"] as const) {
+			assert.equal(editor.handleMouse({ ...effectClick(0), type }), undefined, `${type} over the effect stays unhandled for terminal selection`);
+		}
+	}
+});
+
+test("mouse mapping follows the rows last painted at that width, not the newest tick", () => {
+	let effect = [" a ", " b "];
+	const editor = effectFixture(() => effect);
+	const bare = effectFixture();
+	for (const each of [editor, bare]) each.setText(PROMPT);
+	editor.render(120);
+	bare.render(120);
+	effect = [" a ", " b ", " c "]; // a spinner tick arrived; nothing has been painted since
+	bare.handleMouse(effectClick(2));
+	editor.handleMouse(effectClick(4));
+	assert.deepEqual(editor.getCursor(), bare.getCursor(), "two rows are still on screen");
+	editor.render(120);
+	bare.handleMouse(effectClick(2));
+	editor.handleMouse(effectClick(5));
+	assert.deepEqual(editor.getCursor(), bare.getCursor(), "three rows are on screen now");
+});
+
+
+test("through pi-tui's own layout and mouse dispatch, the strip stays under later widgets and clicks land on the prompt", () => {
+	useTerminalMetrics({ visibleWidth, truncateToWidth });
+	try {
+		let effect: string[] = [];
+		const editor = effectFixture(() => effect);
+		editor.setText(PROMPT);
+		// What Pi mounts, in its order: the above-editor widgets, then the editor container.
+		const widgetsAbove = new Container();
+		const editorContainer = new Container();
+		const root = new Container();
+		root.addChild(widgetsAbove);
+		root.addChild(editorContainer);
+		editorContainer.addChild(editor);
+		editor.render(120);
+		widgetsAbove.addChild({ render: () => [" ● Todos (2/5)"], invalidate() {} }); // registered after the run began
+		effect = ["   ▄█▄   ", "    ▀    "];
+		const screen = root.render(120);
+		assert.equal(screen[0], " ● Todos (2/5)", "a list registered later still stacks above the strip");
+		assert.deepEqual(screen.slice(1, 3), effect);
+		assert.ok(stripAnsi(screen[3]).trimStart().startsWith("╭"), "the strip touches the top border");
+		const click = (y: number): TuiMouseEvent =>
+			({ type: "click", button: "left", x: 30, y, width: 120, height: screen.length, screenX: 30, screenY: y, shift: false, alt: false, ctrl: false });
+		assert.ok(root.handleMouse(click(4)), "a click on the first prompt row reaches the editor");
+		assert.equal(editor.getCursor().line, 0);
+		root.handleMouse(click(5));
+		assert.equal(editor.getCursor().line, 1, "the next screen row is the second prompt line");
+		const cursor = editor.getCursor();
+		root.handleMouse(click(1));
+		assert.deepEqual(editor.getCursor(), cursor, "a click on the strip does not move the cursor");
 	} finally {
 		useTerminalMetrics();
 	}
