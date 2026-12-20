@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-20
+
+- Frame completed assistant code blocks with a language label and syntax colors. Keep Pi's incremental rendering while a reply streams.
+- In Pi fullscreen, mouse selections can span prose and code without copying card borders, display wraps or common code indentation. Preserve relative indentation and tabs, including in CRLF Makefiles.
+- Check Markdown rendering and fullscreen selection behavior at activation instead of requiring a specific Pi version. Keep both features native if either check fails.
 - Add Geiger glow to Fallout and short chromatic glitches to both Cyberpunk palettes. Like Doom fire, they follow thinking effort and optional background work.
 - Add motion effects to the other eleven bundled palettes, including a red scanner in Skynet and a scrolling diagnostic HUD with pixel plots in Skynet Dark. Background work speeds up their motion without adding rows.
 - Add `/theme-1337 settings` to save a single **Dynamic effects** preference for all 15 palettes. Use `"dynamicEffects": false` or `PI_1337_DYNAMIC_EFFECTS=off` to hide the strips without disabling the spinner.

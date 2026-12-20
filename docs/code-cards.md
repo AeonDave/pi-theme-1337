@@ -1,0 +1,80 @@
+# Code cards and fullscreen selection
+
+Use Pi's normal mouse selection with the 1337 redesign active. No clipboard
+watcher, extra package, shortcut or setting is needed. The existing editor
+shortcut is independent. Turning the redesign off restores Pi's normal rendering
+and selection.
+
+- After streaming ends, completed top-level fences in assistant replies use the
+  current palette. The first word of the fence info sets the label and language
+  for highlighting. Common aliases expand (`py` → `python`, `ts` → `typescript`).
+  Without a tag, a recognized shebang such as `#!/bin/bash` or
+  `#!/usr/bin/env python3` identifies the language. Otherwise the label is
+  `code`. The top edge uses the editor's rounded corners, a dim outline and
+  the palette's accent for the language. In a narrow window the label switches
+  to a complete short name (such as `py`) or disappears rather than showing
+  half a word. Unfinished or nested fences, insufficient space, unsafe rendering
+  and oversized wrapping work keep Pi's renderer.
+- Select across body rows or include the title and frame. The copy contains
+  selected code, not decoration. A common space/tab prefix is measured over
+  the whole block, not just the highlighted subset. Deeper indentation stays.
+  If you select only a header or nothing but decoration, Pi handles the selection.
+- In paragraphs, headings and simple lists (including checkboxes), copy uses
+  visible text, not Markdown delimiters. Real line breaks survive reflow.
+  Selections can span prose, cards and multiple messages. Whole tabs in code
+  remain tabs when the source matches; partial tabs copy as selected spaces.
+  Line endings are normalized to LF. If a token cannot be aligned with the final
+  Markdown, the displayed spaces are safer than guessing where a tab belonged.
+- Pi owns fullscreen selection, scroll coordinates, copy-on-select, clipboard
+  transport and feedback. Regular terminal selection and terminal overrides
+  such as Shift-drag bypass this code. Unrecognized layouts, tables and complex
+  nested structures retain Pi's rendered text.
+
+## Maintenance
+
+Pi 1.10.0 exposes a Markdown transformer, but no public code-block renderer
+or selection-text filter. The extension registers an identity transformer
+to identify the message type and streaming state. Two reversible adapters
+wrap `Markdown.render` and `TuiAltScreen.getActiveSelectionText`. They rely on
+private Pi behavior, not a particular version string.
+
+At activation the extension renders a short synthetic message, first streaming
+and then complete, and checks wrapping, tab recovery, highlighting and cache
+reuse. A synthetic fullscreen selection checks how Pi slices a styled wide
+character. Neither check uses the user's messages, terminal or clipboard.
+If either check or hook installation fails, both features stay off. The rest
+of the redesign remains available. Toggle-off and shutdown restore only methods
+the extension still owns. A later wrapper is left in place; on re-enable, it
+must still forward the probes to the original hooks.
+
+The renderer observes the **final** output of Pi's transformer chain, including
+Mermaid, without running any transformer twice. Block and token capture is
+scoped to one component during a cache miss. Pi reuses unchanged blocks during
+streaming; only a change of eligibility, such as the final update, invalidates
+their layout.
+
+Pi's token and block caches are weak. The selection handler uses the current
+scroll layout and the row map saved at paint time, not the weak caches or a
+search for matching text. It slices styled rows with Pi's own column helper
+before removing ANSI, so adjacent styled Unicode runs keep their boundaries.
+For each copy, Pi's native result is authoritative. If the selected cells
+do not reproduce that result, the layout cannot be verified, the selection
+is not a continuous span or the cleaned selection would be empty, the adapter
+returns Pi's own text. This also keeps
+a frame-only selection from falling through to whole-reply copy.
+
+These checks do not guarantee compatibility with future releases. When
+updating the pinned development SDK, recheck both contracts on the new host.
+
+Run the regular suite and, for the explicit cache-collection check:
+
+```sh
+node --expose-gc --import tsx --test test/mouse-copy.test.ts
+```
+
+The test drives mouse press, drag and release through Pi's fullscreen renderer
+and checks its clipboard callback. For a live check, load only this package
+in a disposable Pi profile. Drag across a wrapped paragraph, nested code with a
+blank line and a literal rail, and a long unbroken line. Paste into plain text;
+repeat after a pause and resize. Check both directions and toggle the redesign
+off. A simulated terminal does not test the OS clipboard.

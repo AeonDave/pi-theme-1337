@@ -50,7 +50,7 @@ const pulse: Pattern = (_, h, t) => (x, y) => {
 	return (0.27 + 0.73 * max(0, 1 - abs(d) / 7)) * max(0, 1 - abs(y - center) / 1.45);
 };
 
-const packets: Pattern = (_, h, t) => (x, y) => {
+const packets: Pattern = (_width, _height, t) => (x, y) => {
 	const reverse = y % 2 !== 0;
 	const length = 13 + y % 4 * 3;
 	const behind = wrap(t * (1.7 + scatter(y)) + y * 7 - (reverse ? -x : x), length);

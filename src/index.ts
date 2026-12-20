@@ -14,15 +14,18 @@
  *     keyboard shortcut copies the input buffer as clean text (the logical
  *     buffer, free of frame glyphs and wraps).
  *
- * All on documented primitives: `setTheme`, `setEditorComponent` (with
+ * The chrome uses documented primitives: `setTheme`, `setEditorComponent` (with
  * `getEditorComponent`, so another extension's editor is never erased), `setFooter`,
  * `setWorkingVisible`, `setHiddenThinkingLabel`, `registerShortcut`, `setTitle`,
  * and `appendEntry` + `registerEntryRenderer` for the end-of-run summary row.
- * Everything is restored on `/theme-1337` off or shutdown. TUI-only; a no-op elsewhere.
+ * Code cards and fullscreen copy also need the capability-checked adapters
+ * in code-card-renderer.ts and mouse-copy.ts. Toggle-off or shutdown restores
+ * the methods we still own. TUI-only; a no-op elsewhere.
  */
 
 import { readFileSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, resolve as resolvePath } from "node:path";
+import * as PiTui from "@earendil-works/pi-tui";
 import { copyToClipboard, createReadToolDefinition, getLanguageFromPath, highlightCode, keyHint, type ExtensionAPI, type ExtensionContext, type ReadonlyFooterDataProvider } from "@earendil-works/pi-coding-agent";
 import {
 	Box,
@@ -43,6 +46,8 @@ import {
 import type { KeyId } from "@earendil-works/pi-tui";
 import { avatarImageColumns, layoutAvatarRows, type AvatarFrames, type AvatarState, parseAvatar, selectAvatar } from "./avatar.ts";
 import { OSC11_RESET, osc11Set, resolveBackground, resolveBackgroundHex } from "./background.ts";
+import { createCodeCardRenderer } from "./code-card-renderer.ts";
+import { codeCardStyle } from "./code-cards.ts";
 import { activityEnabled, autoThemeEnabled, backgroundEnv, chooseStartupTheme, copyShortcut, doomFireEnabled, draftTokensEnabled, dynamicEffectsEnabled, dynamicEffectsOverride, gitStatusEnabled, groupsEnabled, headerEnabled, hiddenThinkingLabel, isDisabled, maxBoxWidth, polishEnabled, quotaEnabled, resetConfigCache, saveDynamicEffects, statusStyle, summaryEnabled, titleEnabled } from "./config.ts";
 import { createDoomWind } from "./doom-fire.ts";
 import { createDynamicEffect, effectForTheme } from "./dynamic-effects.ts";
@@ -68,8 +73,8 @@ import { createHeaderController } from "./header-controller.ts";
 // differential renderer — which is how stale border rows survive a repaint (pi
 // throws outright on an over-wide line). The mirror in width.ts stays only as
 // the dependency-free fallback the pure unit tests run on.
-// `stripAnsi` is deliberately absent: pi-tui no longer exports a sequence stripper, and the
-// built-in one is a pure string transform with no terminal state to get wrong.
+// Keep the built-in stripAnsi here. Only the capability-checked copy adapter uses
+// the host's stripper, to match the exact ANSI grammar of mouse selection.
 useTerminalMetrics({
 	visibleWidth: piVisibleWidth,
 	truncateToWidth: (text, max, ellipsis = "…") => piTruncateToWidth(text, max, ellipsis),
@@ -133,6 +138,15 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 	let previousTheme: string | undefined;
 	let appliedTheme: string | undefined; // the palette we actually switched to (undefined = no switch to undo)
 	let chromeActive = false; // true only while the framed editor + footer are installed (tui mode)
+	// Optional exports must not prevent the entire extension loading if Pi
+	// changes the card/copy contracts. Validate them before installing hooks.
+	const cards = createCodeCardRenderer({
+		Markdown: PiTui.Markdown, TuiAltScreen: PiTui.TuiAltScreen, currentTui: () => activeTui,
+		metrics: { visibleWidth: piVisibleWidth, sliceByColumn: PiTui.sliceByColumn, stripAnsi: PiTui.stripTerminalSequences },
+		isActive: () => chromeActive,
+	});
+	const hasMarkdownTransformer = typeof pi.registerMarkdownTransformer === "function";
+	if (hasMarkdownTransformer) pi.registerMarkdownTransformer(cards.observe, { messageTypes: ["assistant", "user"] });
 	let paintedBackground: Color | undefined; // the OSC 11 tint we own until clear()
 	let themeConfig: ThemeConfig = {}; // pi-1337 config read from the active theme file at apply()
 	let themeDir: string | undefined; // dir of the active theme file, to resolve relative avatar images
@@ -987,6 +1001,7 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 		ctx.ui.setEditorComponent(ourEditorFactory);
 
 		chromeActive = true;
+		if (hasMarkdownTransformer) cards.enable(codeCardStyle(ctx.ui.theme));
 		refreshGit(ctx, true);
 		startOutOfBandRedrawGuard();
 		paintBackground(); // covers a re-enable where the footer factory already ran (activeTui bound)
@@ -1000,6 +1015,9 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 	}
 
 	function clear(ctx: ExtensionContext, shutdown = false): void {
+		// Release the shared methods before any other extension or UI teardown.
+		if (shutdown) cards.dispose();
+		else cards.disable();
 		stopGit();
 		header?.clear();
 		stopOutOfBandRedrawGuard();

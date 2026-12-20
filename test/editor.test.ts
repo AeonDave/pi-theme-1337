@@ -983,7 +983,7 @@ test("three-cell Skynet autocomplete preserves host row and mouse geometry", asy
 	editor.setAutocompleteProvider({
 		triggerCharacters: ["@"],
 		async getSuggestions() { return { prefix: "@", items: [{ value: "@first", label: "FIRST_SUGGESTION" }, { value: "@second", label: "SECOND_SUGGESTION" }] }; },
-		applyCompletion(lines, cursorLine, cursorCol, item) { return { lines, cursorLine, cursorCol }; },
+		applyCompletion(lines, cursorLine, cursorCol) { return { lines, cursorLine, cursorCol }; },
 	});
 	editor.setText("@");
 	const internals = editor as unknown as Record<string, unknown>;

@@ -24,11 +24,14 @@ import {
 	type ExtensionContext, type Theme, type ToolRenderers,
 } from "@earendil-works/pi-coding-agent";
 import {
-	Box, Container, getCapabilities, setKeybindings, Text, truncateToWidth as piTruncateToWidth, visibleWidth as piVisibleWidth, type TUI,
+	Box, Container, getCapabilities, Markdown, setKeybindings, sliceByColumn, stripTerminalSequences,
+	Text, truncateToWidth as piTruncateToWidth, visibleWidth as piVisibleWidth, type TUI,
 } from "@earendil-works/pi-tui";
 import { KeybindingsManager } from "../node_modules/@earendil-works/pi-coding-agent/dist/core/keybindings.js";
 import { loadThemeFromPath, setThemeInstance } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
 import { CustomEntryComponent } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/components/custom-entry.js";
+import { createCodeCardRenderer } from "../src/code-card-renderer.ts";
+import { codeCardStyle } from "../src/code-cards.ts";
 import { createDoomWind } from "../src/doom-fire.ts";
 import { createDynamicEffect, effectForTheme } from "../src/dynamic-effects.ts";
 import { makeFramedEditorFactory } from "../src/editor.ts";
@@ -406,6 +409,25 @@ function summaryScene(s: Session, width: number): Lines {
 		...caption(s, width, "7b. the first one expanded: where the time went, then one row per file"), ...rows(width, [row(forms[0]!, true)])];
 }
 
+function cardScene(s: Session, width: number): Lines {
+	const cards = createCodeCardRenderer({
+		Markdown, isActive: () => true,
+		metrics: { visibleWidth: piVisibleWidth, sliceByColumn, stripAnsi: stripTerminalSequences },
+	});
+	const text = [
+		"```bash", "python3 report.py --format text", "```", "",
+		"```py", "def report(files):", "    for path in files:", "        print(f'Updated │ {path}')", "```",
+	].join("\n");
+	const message = { role: "assistant", content: [{ type: "text", text }], stopReason: "stop" };
+	try {
+		const installed = cards.enable(codeCardStyle(s.theme));
+		if (!installed.ok) throw new Error(installed.reason);
+		const reply = new AssistantMessageComponent(message as ConstructorParameters<typeof AssistantMessageComponent>[0],
+			false, undefined, "", 1, [cards.observe]);
+		return [...caption(s, width, "5c. assistant code cards"), ...reply.render(width)];
+	} finally { cards.dispose(); }
+}
+
 function scene(name: string, width: number): Lines {
 	const s = openSession(name);
 	// Transcript order matters: each scene's calls reach the one registry in sequence.
@@ -415,7 +437,7 @@ function scene(name: string, width: number): Lines {
 	const files = fileScene(s, width);
 	const expanded = expandedScene(s, width, bash.failed);
 	return [header, ...renderHeader({ width, maxWidth: MAX_WIDTH, minMargin: MIN_MARGIN, palette: name, cwd: CWD, fg: (role, text) => s.theme.fg(role, text) }),
-		...exploration, ...bash.lines, ...files, ...expanded, ...thirdPartyScene(s, width), ...editorScene(s, width), ...summaryScene(s, width)];
+		...exploration, ...bash.lines, ...files, ...expanded, ...thirdPartyScene(s, width), ...cardScene(s, width), ...editorScene(s, width), ...summaryScene(s, width)];
 }
 
 // ---- output ---------------------------------------------------------------

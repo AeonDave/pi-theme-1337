@@ -34,6 +34,7 @@ test(`Pi ${hostVersion} loads the package and all palettes through its real reso
 		assert.equal(loaded.extensions.length, 1);
 		const extension = loaded.extensions[0];
 		assert.ok(extension);
+		assert.deepEqual([...(extension.markdownTransformer?.messageTypes ?? [])].sort(), ["assistant", "user"]);
 		const command = extension.commands.get("theme-1337");
 		assert.ok(command?.getArgumentCompletions);
 		assert.deepEqual((await command.getArgumentCompletions("set"))?.map(item => item.value), ["settings"]);

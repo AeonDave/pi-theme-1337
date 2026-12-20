@@ -27,6 +27,8 @@ Pi extension API ─> index.ts ─> editor.ts ─> frame.ts
 | `src/run-summary.ts` | Pure per-run collector and the end-of-run transcript row. |
 | `src/terminal-title.ts` | Pure terminal-title text for each run state. |
 | `src/width.ts` | Shared width measurement seam used by render modules. |
+| `src/code-cards.ts`, `src/selection-rows.ts` | Pure code card geometry, logical lines and selection offsets. |
+| `src/code-card-renderer.ts`, `src/mouse-copy.ts`, `src/code-card-hook.ts` | [Capability-checked Markdown and fullscreen selection adapters](code-cards.md#maintenance). |
 | `src/tool-view.ts`, `src/tool-adapter.ts` | Compact presentation for tool calls, results, and diffs. |
 | `src/tool-lexicon.ts` | The one vocabulary for built-in tools: row title, status verb, tally clause. |
 | `src/tool-groups.ts` | Pure registry folding runs of settled exploration rows into one tally row. |

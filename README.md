@@ -45,6 +45,18 @@ With `pi-persona`, the first background task picks a wind direction. More tasks 
 
 With `pi-persona`, the status row shows your active persona and the summary reports background work. Image reads keep Persona's inline preview. When graphics are unavailable, the row can suggest `show_image` if that tool is active.
 
+### Code cards and mouse copy
+
+Once a reply finishes, fenced code gets a rounded frame with the language in
+the top edge (`bash`, `python`, `typescript`, …) and Pi's syntax colors.
+In **Pi fullscreen**, drag across the code, even from border to border. The
+copy leaves out the frame, label, common indentation and display wraps.
+Relative indentation, tabs, blank lines and literal `│` characters stay intact.
+
+Pi controls copy-on-select. Terminal selection such as Shift-drag bypasses the
+extension. If the installed Pi fails the compatibility checks, both rendering
+and copying stay native. See [language detection, supported selections and limits](docs/code-cards.md).
+
 ## Palettes
 
 ![The same tool calls, code diff and editor rendered in all 15 palettes, including Cosmic Dark and Doom.](assets/palettes.gif)

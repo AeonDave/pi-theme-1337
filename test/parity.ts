@@ -28,6 +28,7 @@
 
 import { existsSync } from "node:fs";
 import type { Color } from "@earendil-works/pi-tui";
+import { buildCodeCard, codeCardStyle } from "../src/code-cards.ts";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { editorWidthFor, frameEditor, ROUNDED } from "../src/frame.ts";
 import { chooseBox, stripAnsi, useTerminalMetrics } from "../src/width.ts";
@@ -58,11 +59,15 @@ const tui = (await import(pathToFileURL(entry).href)) as {
 	visibleWidth?: (s: string) => number;
 	truncateToWidth?: (s: string, max: number, ellipsis?: string) => string;
 	parseColor?: (hex: string) => Color;
+	Markdown: unknown;
+	TuiAltScreen: unknown;
+	sliceByColumn: (text: string, start: number, width: number, strict?: boolean) => string;
+	stripTerminalSequences: (text: string) => string;
 };
 
 // The export surface index.ts depends on must actually be there. A named import
 // that resolves to `undefined` is the failure this whole seam exists to survive.
-for (const name of ["Editor", "visibleWidth", "truncateToWidth"] as const) {
+for (const name of ["Editor", "visibleWidth", "truncateToWidth", "Markdown", "TuiAltScreen", "sliceByColumn", "stripTerminalSequences"] as const) {
 	if (typeof tui[name] !== "function") {
 		console.error(`FAIL: ${entry} exports no callable \`${name}\` — index.ts imports it`);
 		process.exit(1);
@@ -228,10 +233,30 @@ function effectSweep(): { cases: number; bad: number; overflow: number; examples
 	return { cases, bad, overflow, examples };
 }
 
+function cardSweep(): number {
+	const metrics = { visibleWidth: piVisibleWidth, sliceByColumn: tui.sliceByColumn, stripAnsi: tui.stripTerminalSequences };
+	let cases = 0;
+	for (const name of BUNDLED_THEMES) for (const mode of ["truecolor", "256color"] as const) {
+		const theme = loadThemeFromPath(fileURLToPath(new URL(`../themes/${name}.json`, import.meta.url)), mode);
+		for (const width of [10, 17, 40, 79, 120, 241]) {
+			const body = "const label = '界🙂 e\u0301 │';\n\n    return label;";
+			const card = buildCodeCard({
+				body, language: "ts", width, paddingX: 1, metrics,
+				highlight: code => code.split("\n").map(line => theme.fg("mdCodeBlock", line)),
+				...codeCardStyle(theme),
+			});
+			if (!card || card.lines.some(line => piVisibleWidth(line) !== width)) throw new Error(`${name}/${mode}: missing or mismeasured card at ${width}`);
+			cases++;
+		}
+	}
+	return cases;
+}
+
 // The pass that must hold: production geometry, end to end, against a real editor.
 injectPiMetrics();
 const injected = sweep();
 report("pi-tui ruler (production)", injected);
+console.log(`code cards (production): ${cardSweep()} renders in two color modes, all exact`);
 const strips = effectSweep();
 console.log(`effect strips (production): ${strips.cases} strip renders across ${BUNDLED_THEMES.length} palettes in two color modes, ${strips.bad} mis-measured rows, ${strips.overflow} wider than the terminal`);
 for (const line of strips.examples) console.log(line);
