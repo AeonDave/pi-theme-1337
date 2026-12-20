@@ -53,6 +53,10 @@ In **Pi fullscreen**, drag across the code, even from border to border. The
 copy leaves out the frame, label, common indentation and display wraps.
 Relative indentation, tabs, blank lines and literal `│` characters stay intact.
 
+You can also drag across an **unsent prompt** in fullscreen. The copy keeps
+your indentation and line breaks, not the rails, centering spaces or status row.
+Use `Alt+C` for the whole draft, including offscreen text and expanded pastes.
+
 Pi controls copy-on-select. Terminal selection such as Shift-drag bypasses the
 extension. If the installed Pi fails the compatibility checks, both rendering
 and copying stay native. See [language detection, supported selections and limits](docs/code-cards.md).

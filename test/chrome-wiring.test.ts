@@ -79,6 +79,22 @@ async function fixture(t: TestContext, mode = "tui", extra = {}) {
 	};
 }
 
+test("Alt+C copies exactly the unsent input, independent of wrapping, centering and scroll position", async t => {
+	const f = await fixture(t);
+	const draft = "  offscreen start\n" + "earlier\n".repeat(16) + "\n    literal │ ›  \n" + "città 界🙂 ".repeat(18) + "end  \n";
+	f.text(draft);
+	const editor = f.editor()!;
+	for (const width of [150, 44]) {
+		const painted = editor.render(width);
+		assert.ok(painted.some(row => row.includes("╭")) && painted.some(row => row.includes("│")));
+		assert.ok(!painted.some(row => row.includes("offscreen start")));
+		assert.ok(painted.filter(row => row.includes("città")).length > 1, "the long line must actually wrap");
+		await f.copy();
+		assert.equal(editor.getText!(), draft, "copy must not edit or submit the draft");
+	}
+	assert.deepEqual(f.clipboard, [draft, draft]);
+});
+
 test("Alt+C expands a real bracketed paste and follows the current editor until disabled", async t => {
 	const f = await fixture(t);
 	const pasted = Array.from({ length: 12 }, (_, i) => `riga ${i} — città`).join("\n");

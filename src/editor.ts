@@ -22,6 +22,7 @@ import {
 	type ExtensionContext,
 	type KeybindingsManager,
 } from "@earendil-works/pi-coding-agent";
+import * as PiTui from "@earendil-works/pi-tui";
 import type { Color, Container, EditorTheme, TUI, TuiMouseEvent, TuiMouseEventResult } from "@earendil-works/pi-tui";
 import {
 	bashInputMode,
@@ -36,13 +37,14 @@ import {
 	stableEmojiWidth,
 	usageLevel,
 } from "./format.ts";
-import { editorWidthFor, frameEditor, GUTTER, ROUNDED, statusSlotWidth, type RowCandidate } from "./frame.ts";
+import { editorWidthFor, frameEditor, GUTTER, lastRuleIndex, ROUNDED, statusSlotWidth, type RowCandidate } from "./frame.ts";
+import { DRAFT_SELECTION, draftCopyRows, type SelectionSnapshot } from "./selection-rows.ts";
 import type { QuotaView, QuotaViewWindow } from "./quota.ts";
 import type { Activity } from "./tool-activity.ts";
 import { formatDraftMeter } from "./draft.ts";
 import type { GitStatus } from "./git-status.ts";
 import { gitStatusBadges, type StatusBadgeTone, type StatusStyle } from "./status-style.ts";
-import { chooseBox, visibleWidth } from "./width.ts";
+import { chooseBox, stripAnsi, visibleWidth } from "./width.ts";
 
 const STATUS_FOREGROUNDS: Record<StatusBadgeTone, "success" | "warning" | "dim" | "error"> = {
 	staged: "success",
@@ -166,6 +168,7 @@ class FramedEditor extends CustomEditor {
 	private draftLabelCache: string | undefined;
 	/** Height on screen, not the target of an unpainted animation tick. */
 	private paintedEffect: { width: number; height: number } | undefined;
+	private paintedDraft?: { width: number; lines: readonly string[]; raw: string[]; top: number; left: number; padding: number };
 	private measuringDock = false;
 
 	constructor(tui: TUI, theme: EditorTheme, keybindings: KeybindingsManager, private readonly deps: FramedEditorDeps) {
@@ -175,6 +178,36 @@ class FramedEditor extends CustomEditor {
 
 	private invalidateRawRenderCache(): void {
 		this.rawRenderCache = undefined;
+		this.paintedDraft = undefined;
+	}
+
+	/** Called by fullscreen copy only. Never expand paste markers for a selection. */
+	[DRAFT_SELECTION](): SelectionSnapshot | undefined {
+		const paint = this.paintedDraft;
+		if (!paint) return;
+		const { raw, lines, width, top, left, padding } = paint;
+		const bottom = lastRuleIndex(raw);
+		const body = raw.slice(1, bottom);
+		let anchor = { row: 0, line: 0, start: 0 };
+		// A plain top rule starts at source offset zero. With hidden wraps
+		// the public cursor position identifies one exact visible chunk.
+		if (!/^[─═]+$/.test(stripAnsi(raw[0]))) {
+			const marker = PiTui.CURSOR_MARKER;
+			if (!marker) return;
+			const row = body.findIndex(s => s.includes(marker));
+			if (row < 0) return;
+			const before = stripAnsi(body[row].slice(0, body[row].indexOf(marker)));
+			const cursor = this.getCursor();
+			anchor = { row, line: cursor.line, start: cursor.col - (before.length - padding) };
+		}
+		// With no padding Pi reserves one column for its end cursor.
+		const chunks = body.map(s => stripAnsi(s).slice(padding, -(padding || 1)));
+		const mapped = draftCopyRows(this.getLines(), chunks, left + padding, anchor);
+		if (!mapped) return;
+		// The menu follows Pi's bottom rule. Keep its own selected cells.
+		const menu = lines.length - (raw.length - bottom - 1);
+		const rows = lines.map((_, i) => i >= menu ? undefined : mapped[i - top] ?? "frame");
+		return { width, lines, rows };
 	}
 
 	private invalidateDraftCache(): void {
@@ -211,9 +244,13 @@ class FramedEditor extends CustomEditor {
 	}
 
 	override handleInput(data: string): void {
-		this.invalidateRawRenderCache();
+		// Pi dispatches app.message.copy synchronously inside handleInput.
+		// Keep the painted selection available to it, not to the next edit.
+		const paint = this.paintedDraft;
+		this.rawRenderCache = undefined;
 		this.invalidateDraftCache();
-		super.handleInput(data);
+		try { super.handleInput(data); }
+		finally { if (this.paintedDraft === paint) this.paintedDraft = undefined; }
 	}
 
 	override setPaddingX(padding: number): void {
@@ -341,6 +378,7 @@ class FramedEditor extends CustomEditor {
 		// editor text, so let the base editor render freely while its menu is open.
 		// The normal steady state (including spinner-only redraws) reuses its raw
 		// layout and therefore avoids a full grapheme/wrap pass every 90 ms.
+		const paddingX = this.getPaddingX();
 		const canReuseRaw = !this.isShowingAutocomplete();
 		const cached = this.rawRenderCache;
 		const raw =
@@ -348,7 +386,7 @@ class FramedEditor extends CustomEditor {
 			cached?.width === editorWidth &&
 			cached.terminalRows === this.tui.terminal.rows &&
 			cached.focused === this.focused &&
-			cached.paddingX === this.getPaddingX()
+			cached.paddingX === paddingX
 				? cached.raw
 				: super.render(editorWidth);
 		if (canReuseRaw && raw !== cached?.raw) {
@@ -356,12 +394,13 @@ class FramedEditor extends CustomEditor {
 				width: editorWidth,
 				terminalRows: this.tui.terminal.rows,
 				focused: this.focused,
-				paddingX: this.getPaddingX(),
+				paddingX,
 				raw,
 			};
 		}
 		if (raw.length < 2) {
 			this.paintedEffect = undefined;
+			this.paintedDraft = undefined;
 			return raw;
 		}
 
@@ -591,7 +630,12 @@ class FramedEditor extends CustomEditor {
 		});
 		const effect = this.deps.getEffectRows?.(width, this.tui.terminal.rows, () => this.effectBudget(width, framed.length)) ?? [];
 		this.paintedEffect = effect.length ? { width, height: effect.length } : undefined;
-		return effect.length ? [...effect, ...framed] : framed;
+		const lines = effect.length ? [...effect, ...framed] : framed;
+		this.paintedDraft = this.tui.mode === "fullscreen" ? {
+			width, lines, raw, top: effect.length + 1, left: leftMargin + 1 + GUTTER,
+			padding: Math.min(paddingX, Math.floor((editorWidth - 1) / 2)),
+		} : undefined;
+		return lines;
 	}
 }
 

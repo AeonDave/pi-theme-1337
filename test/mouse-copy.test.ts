@@ -4,11 +4,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { setImmediate } from "node:timers/promises";
-import { AssistantMessageComponent, UserMessageComponent, initTheme, getMarkdownTheme, type ExtensionAPI, type ExtensionContext, type MarkdownTransformer } from "@earendil-works/pi-coding-agent";
-import { Box, Container, Markdown, ScrollView, TuiAltScreen, VStack, stripTerminalSequences, visibleWidth, type MarkdownTheme, type Terminal } from "@earendil-works/pi-tui";
-import { theme } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
+import { AssistantMessageComponent, UserMessageComponent, initTheme, getMarkdownTheme, InteractiveMode, type ExtensionAPI, type ExtensionContext, type MarkdownTransformer } from "@earendil-works/pi-coding-agent";
+import { Box, Container, Markdown, TuiAltScreen, stripTerminalSequences, visibleWidth, type MarkdownTheme, type Terminal } from "@earendil-works/pi-tui";
+import { KeybindingsManager } from "../node_modules/@earendil-works/pi-coding-agent/dist/core/keybindings.js";
+import { createChatViewport } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/chat-viewport.js";
+import { getEditorTheme, loadThemeFromPath, theme } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
 import { createMermaidMarkdownTransformer } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/components/mermaid.js";
 import { createInteractiveTuiReference } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/tui-renderer.js";
+import type { EditorFactory } from "../src/editor.ts";
+import { draftCopyRows } from "../src/selection-rows.ts";
 import pi1337 from "../src/index.ts";
 
 // Synthetic selections; only the injected transport receives the copied text.
@@ -44,6 +48,7 @@ class MemoryTerminal implements Terminal {
 	stop() { this.input = this.resized = undefined; }
 	async drainInput() {}
 	resize(columns: number) { this.columns = columns; this.resized!(); }
+	key(data: string) { this.input!(data); }
 	mouse(button: number, { x, y }: Point, suffix: "M" | "m" = "M") {
 		assert.ok(this.input, "TuiAltScreen.start must attach terminal input");
 		this.input(`\x1b[<${button};${x + 1};${y + 1}${suffix}`);
@@ -65,13 +70,14 @@ type FooterFactory = NonNullable<Parameters<ExtensionContext["ui"]["setFooter"]>
 type CommandHandler = Parameters<ExtensionAPI["registerCommand"]>[1]["handler"];
 type Handler = (event: Record<string, unknown>, ctx: ExtensionContext) => unknown;
 
-type Options = { realTheme?: boolean; before?: MarkdownTransformer; after?: MarkdownTransformer; onHeaderReset?(): void };
+type Options = { realTheme?: boolean; effects?: boolean; before?: MarkdownTransformer; after?: MarkdownTransformer; onHeaderReset?(): void };
 
 async function withTheme(body: (fixture: ReturnType<typeof setup>) => Promise<void>, options: Options = {}) {
 	const stateDir = mkdtempSync(join(tmpdir(), "pi1337-mouse-copy-"));
 	const settings = {
 		PI_1337_STATE_DIR: stateDir, PI_1337_DISABLE: undefined, PI_1337_THEME: "off", PI_1337_BG: "off",
-		PI_1337_HEADER: options.onHeaderReset ? "on" : "off", PI_1337_GIT_STATUS: "off", PI_1337_DYNAMIC_EFFECTS: "off", PI_1337_TITLE: "off",
+		PI_1337_HEADER: options.onHeaderReset ? "on" : "off", PI_1337_GIT_STATUS: "off", PI_1337_TITLE: "off",
+		PI_1337_DYNAMIC_EFFECTS: options.effects ? "on" : "off", PI_1337_DOOM_FIRE: "on",
 	};
 	const saved = Object.keys(settings).map(key => [key, process.env[key]] as const);
 	const setEnv = (key: string, value: string | undefined) => {
@@ -112,18 +118,30 @@ function setup(cwd: string, options: Options) {
 	if (options.after) transformers.push(options.after);
 	initTheme("dark", false);
 	const assistant = new AssistantMessageComponent(message, false, options.realTheme ? getMarkdownTheme() : markdownTheme, "", 1, transformers);
-	const document = new Container();
+	const slots = Array.from({ length: 7 }, () => new Container());
+	const [document, pendingMessages, status, widgetsAbove, editorBox, widgetsBelow, footerSlot] = slots;
 	document.addChild(assistant);
-	const footerSlot = new Container();
-	const transcript = new ScrollView(document, { follow: "end", primary: true });
-	tui.setLayoutRoot(new VStack([{ component: transcript, basis: 0, grow: 1 }, { component: footerSlot }]));
+	const { root, transcript } = createChatViewport({
+		document, pendingMessages, status, widgetsAbove, editor: editorBox, widgetsBelow, footer: footerSlot,
+	});
+	for (const slot of slots) tui.addChild(slot);
+	tui.setLayoutRoot(root);
+	let editorFactory: EditorFactory | undefined;
+	let manualCopy: Promise<void> | undefined;
 	const footerData = { getGitBranch: () => null, getExtensionStatuses: () => new Map(), getAvailableProviderCount: () => 0, onBranchChange: () => () => {} };
 	let footer: ReturnType<FooterFactory> | undefined;
 	const ctx = {
 		hasUI: true, mode: "tui", cwd, isIdle: () => true, getContextUsage: () => undefined,
+		model: options.effects ? { id: "test", provider: "test", reasoning: true } : undefined, thinkingLevel: "low",
 		sessionManager: { getSessionName: () => undefined, getEntries: () => [] },
 		ui: {
-			theme, notify() {}, setEditorComponent() {}, setWorkingVisible() {}, setHiddenThinkingLabel() {},
+			theme: options.effects ? loadThemeFromPath(join(import.meta.dirname, "../themes/1337-doom.json"), "truecolor") : theme,
+			notify() {}, setWorkingVisible() {}, setHiddenThinkingLabel() {},
+			setEditorComponent(factory?: EditorFactory) {
+				editorBox.clear();
+				editorFactory = factory;
+			},
+			getEditorComponent: () => editorFactory,
 			setHeader(factory: Parameters<ExtensionContext["ui"]["setHeader"]>[0]) {
 				if (factory) factory(tui, theme);
 				else options.onHeaderReset?.();
@@ -168,7 +186,29 @@ function setup(cwd: string, options: Options) {
 			await toggle("", ctx as Parameters<CommandHandler>[1]);
 			assert.equal(footer, undefined, "toggle-off must unmount the custom footer");
 		},
-		resize: (columns: number) => terminal.resize(columns),
+		resize(columns: number, rows = terminal.rows) {
+			terminal.rows = rows;
+			terminal.resize(columns);
+		},
+		widgetsAbove, widgetsBelow, editorBox,
+		run: () => emit("agent_start"),
+		draft(text: string) {
+			assert.ok(editorFactory);
+			const editor = editorFactory(reference, getEditorTheme(), new KeybindingsManager());
+			// Exercise Pi's selection-first keyboard command through CustomEditor.
+			// Trap the whole-reply fallback before it can touch a real clipboard.
+			editor.onAction("app.message.copy", () => {
+				manualCopy = Reflect.get(InteractiveMode.prototype, "handleCopyCommand").call({
+					ui: reference,
+					session: { getLastAssistantText() { assert.fail("must not copy the last reply for a draft selection"); } },
+				}, { preferSelection: true });
+			});
+			editorBox.clear();
+			editorBox.addChild(editor);
+			tui.setFocus(editor);
+			editor.setText(text);
+			return editor;
+		},
 		scrollTo(row: number) {
 			transcript.scrollTo(row);
 			const lines = screen();
@@ -234,7 +274,7 @@ function setup(cwd: string, options: Options) {
 			};
 			return () => { proto.getActiveSelectionText = original; };
 		},
-		async drag(from: Point, to: Point, expected: string, automatic = true) {
+		async drag(from: Point, to: Point, expected: string | undefined, automatic = true) {
 			tui.setCopyOnSelect(automatic);
 			tui.resetTextSelection();
 			const before = copies.length;
@@ -247,7 +287,16 @@ function setup(cwd: string, options: Options) {
 			await setImmediate();
 			if (!automatic) {
 				assert.equal(copies.length, before, "respect Pi's copy-on-select setting");
-				assert.ok(await tui.copyActiveSelectionToClipboard());
+				if (editorBox.children.length) {
+					manualCopy = undefined;
+					terminal.key("\x18"); // Pi's default app.message.copy binding
+					assert.ok(manualCopy, "the real keybinding must reach Pi's copy handler");
+					await manualCopy;
+				} else assert.ok(await tui.copyActiveSelectionToClipboard());
+			}
+			if (expected === undefined) {
+				assert.equal(copies.length, before, "padding alone must not write to the clipboard");
+				return;
 			}
 			assert.equal(copies.length, before + 1, "each copy must invoke the injected clipboard callback exactly once");
 			assert.equal(copies[before], expected);
@@ -374,6 +423,157 @@ test("a host clipping intermediate rows never copies beyond the selected cells",
 	fixture.limitSelectionWidth(5);
 	const from = point(lines, "first", "left-edge"), to = point(lines, "third", "end");
 	await fixture.drag(from, to, lines.slice(from.y, to.y + 1).map(line => line.slice(0, 5)).join("\n"));
+}));
+
+test("copy an unsent draft across centered rails, preserving indentation and blank lines", () => withTheme(async fixture => {
+	await fixture.activate();
+	fixture.resize(150);
+	const text = "first draft line  \n    literal │ and ›\n\n  final draft line";
+	const editor = fixture.draft(text);
+	const lines = fixture.screen();
+	const start = point(lines, "first draft line", "left-edge");
+	const end = { ...point(lines, "final draft line"), x: 149 };
+	assert.ok(lines[start.y].startsWith(" ".repeat(25) + "│"));
+	await fixture.drag(start, end, text);
+	await fixture.drag(end, start, text, false);
+	assert.equal(editor.getText(), text);
+}));
+
+test("manual draft copy keeps selected indentation but never copies another reply for empty padding", () => withTheme(async fixture => {
+	await fixture.activate();
+	fixture.draft("    indented draft");
+	const at = point(fixture.screen(), "indented draft");
+	await fixture.drag({ ...at, x: at.x - 4 }, { ...at, x: at.x - 2 }, "   ", false);
+	await fixture.drag({ ...at, x: at.x + 20 }, { ...at, x: at.x + 24 }, undefined, false);
+	await fixture.drag({ ...at, x: 0 }, { ...at, x: at.x - 5 }, undefined, false);
+	await fixture.drag({ ...at, x: at.x + 20 }, { ...at, x: 75 }, undefined);
+}));
+
+test("draft copy rejoins display wraps, not real newlines, and clips both Unicode endpoints", () => withTheme(async fixture => {
+	await fixture.activate();
+	fixture.resize(44);
+	const middle = "界🙂e\u0301 " + "abc ".repeat(20) + "end\n  second";
+	fixture.draft("skip " + middle + " omitted");
+	const lines = fixture.screen();
+	const from = point(lines, "界🙂"), to = point(lines, "second", "end");
+	assert.ok(to.y - from.y >= 3);
+	await fixture.drag(from, to, middle);
+}));
+
+test("copy the draft from border to border, excluding status, bash sigil, spinner and widgets", () => withTheme(async fixture => {
+	await fixture.activate();
+	const text = "!!echo test\n    $ literal │   ";
+	const editor = fixture.draft(text);
+	fixture.widgetsAbove.addChild({ render: () => ["above the draft"], invalidate() {} });
+	fixture.widgetsBelow.addChild({ render: () => ["below the draft"], invalidate() {} });
+	await fixture.run();
+	for (const [width, padding] of [[145, 0], [33, 2], [80, 1]]) {
+		fixture.resize(width);
+		editor.setPaddingX(padding);
+		const lines = fixture.screen();
+		const top = point(lines, "above the draft").y + 1;
+		const bottom = point(lines, "below the draft").y - 1;
+		assert.ok(lines[top].includes("╭"));
+		assert.ok(lines[bottom].includes("╰"));
+		assert.ok(lines[top + 1].includes("│ $"));
+		await fixture.drag({ x: 0, y: top }, { x: width - 1, y: bottom }, text);
+	}
+}));
+
+test("draft copy follows the painted frame below a live effect strip", () => withTheme(async fixture => {
+	await fixture.activate();
+	const text = "first row\n  second row";
+	fixture.draft(text);
+	await fixture.run();
+	const lines = fixture.screen();
+	const top = point(lines, "first row").y - 1;
+	const bottom = lines.findLastIndex(line => line.includes("╰"));
+	assert.match(lines[top - 1], /[▄▀█]/, "Doom fire must be visible above the draft");
+	assert.match(lines[top], /╭/);
+	await fixture.drag({ x: 0, y: top }, { x: 75, y: bottom }, text);
+	await fixture.drag(point(lines, "second", "end"), point(lines, "row"), "row\n  second");
+}, { effects: true }));
+
+test("draft copy clips a scrolled window and rejoins only the visible part of a long line", () => withTheme(async fixture => {
+	await fixture.activate();
+	fixture.resize(44);
+	const text = "hidden\n" + "repeat\n".repeat(18) + "v".repeat(525) + "\n  visible end";
+	fixture.draft(text);
+	const lines = fixture.screen();
+	const top = lines.findLastIndex(line => line.includes("╭")) + 1;
+	const last = point(lines, "visible end").y;
+	assert.ok(lines[top].includes("↑"));
+	const count = lines.slice(top, last).join("").split("v").length - 1;
+	assert.ok(count > 0 && count < 525);
+	await fixture.drag({ y: top, x: 0 }, { y: last, x: 43 }, "v".repeat(count) + "\n  visible end");
+}));
+
+test("a scrolled whitespace-only wrap must not import spaces from the hidden row", () => {
+	// At width 4, "ab  " is offscreen. The next painted row looks like
+	// four spaces but two of them are padding.
+	assert.equal(draftCopyRows(["ab    next"], ["    ", "next"], 0, { row: 1, line: 0, start: 6 }), undefined);
+});
+
+test("a clipped editor dock maps the actual painted rows, not its hidden prefix", () => withTheme(async fixture => {
+	await fixture.activate();
+	const text = Array.from({ length: 10 }, (_, i) => "row-" + i).join("\n");
+	fixture.draft(text);
+	fixture.resize(60, 5);
+	const lines = fixture.screen();
+	const visible = lines.flatMap(line => line.match(/row-\d/g) ?? []);
+	assert.ok(visible.length >= 2 && visible.length < 5, lines.join("\n"));
+	assert.equal(visible.at(-1), "row-9");
+	await fixture.drag(point(lines, visible[0], "left-edge"), point(lines, "row-9", "end"), visible.join("\n"));
+}));
+
+test("a draft with autocomplete copies suggestions only when explicitly selected", () => withTheme(async fixture => {
+	await fixture.activate();
+	const editor = fixture.draft("before\n@");
+	editor.setAutocompleteProvider({
+		triggerCharacters: ["@"],
+		async getSuggestions() { return { prefix: "@", items: [{ value: "@first", label: "SUGGEST_ONE" }, { value: "@second", label: "SUGGEST_TWO" }] }; },
+		applyCompletion(lines, cursorLine, cursorCol) { return { lines, cursorLine, cursorCol }; },
+	});
+	editor.handleInput("\t");
+	await setImmediate();
+	const lines = fixture.screen();
+	assert.ok(editor.isShowingAutocomplete() && lines.some(s => s.includes("SUGGEST_ONE")));
+	const start = point(lines, "before", "left-edge");
+	await fixture.drag(start, point(lines, "@"), "before\n@");
+	const end = point(lines, "SUGGEST_ONE", "end");
+	await fixture.drag(start, end, "before\n@\n" + lines[end.y].slice(0, end.x + 1));
+}));
+
+test("only copy reads the draft line map, never expanding a folded paste", () => withTheme(async fixture => {
+	await fixture.activate();
+	const editor = fixture.draft("before ");
+	const hidden = "not visible ".repeat(120);
+	editor.handleInput("\x1b[200~" + hidden + "\x1b[201~");
+	editor.insertTextAtCursor(" after");
+	assert.ok(editor.getExpandedText().includes(hidden));
+	const read = editor.getLines.bind(editor);
+	let reads = 0;
+	editor.getLines = () => { reads++; return read(); };
+	editor.getExpandedText = () => { throw new Error("mouse copy must not expand hidden pastes"); };
+	const lines = fixture.screen();
+	for (let i = 0; i < 10; i++) fixture.screen();
+	assert.equal(reads, 0);
+	const from = point(lines, "[paste #");
+	await fixture.drag(from, point(lines, " after", "end"), editor.getText().slice("before ".length));
+	await fixture.drag(from, { ...from, x: from.x + 5 }, "[paste");
+	assert.equal(reads, 2);
+}));
+
+test("a visually identical replacement editor is never treated as our draft", () => withTheme(async fixture => {
+	await fixture.activate();
+	fixture.draft("an unsent line\nnext line");
+	const lines = fixture.screen();
+	const a = point(lines, "an unsent line", "left-edge"), b = point(lines, "next line", "end");
+	const top = a.y - 1;
+	fixture.editorBox.clear();
+	fixture.editorBox.addChild({ render: () => lines.slice(top), invalidate() {} });
+	assert.deepEqual(fixture.screen(), lines);
+	await fixture.drag(a, b, lines[a.y].trimEnd() + "\n" + lines[b.y].slice(0, b.x + 1));
 }));
 
 test("a header-only selection still belongs to Pi when copying manually", async () => {

@@ -30,6 +30,20 @@ and selection.
   such as Shift-drag bypass this code. Unrecognized layouts, tables and complex
   nested structures retain Pi's rendered text.
 
+## Copying an unsent prompt
+
+In fullscreen, drag across the text in the editor, or from the top border to
+the bottom border for the visible draft. The prompt sign, spinner, rails,
+centering spaces and status row stay out of the copy. Display wraps rejoin;
+typed spaces, blank lines, real line breaks and literal `│` characters stay.
+Folded pastes copy as the visible markers, never as hidden clipboard content.
+If copy-on-select is off, use Pi's copy command (default `Ctrl+X`) after
+selecting. Selecting only centering spaces leaves the clipboard unchanged.
+
+Use `Alt+C` (or your configured `copyKey`) to copy the entire prompt, including
+offscreen lines and expanded pastes. This also works in regular terminal mode,
+where Pi cannot change the terminal's own mouse selection.
+
 ## Maintenance
 
 Pi 1.10.0 exposes a Markdown transformer, but no public code-block renderer
@@ -57,11 +71,21 @@ Pi's token and block caches are weak. The selection handler uses the current
 scroll layout and the row map saved at paint time, not the weak caches or a
 search for matching text. It slices styled rows with Pi's own column helper
 before removing ANSI, so adjacent styled Unicode runs keep their boundaries.
-For each copy, Pi's native result is authoritative. If the selected cells
+For transcript copies, Pi's native result is authoritative. If the selected cells
 do not reproduce that result, the layout cannot be verified, the selection
 is not a continuous span or the cleaned selection would be empty, the adapter
-returns Pi's own text. This also keeps
-a frame-only selection from falling through to whole-reply copy.
+returns Pi's own text. This also keeps a frame-only selection from falling
+through to whole-reply copy.
+
+Draft selections use screen coordinates rather than transcript coordinates.
+The adapter checks the mounted editor, dock clipping and selected screen rows
+against the last frame. Only on copy does the editor align its visible rows with
+`getLines()`, using the painted cursor and `getCursor()` when scrolled. It does
+not rewrap input or read private editor state. Pi normally trims a selection
+of spaces to `undefined`. The adapter keeps selected indentation but returns an
+empty string for padding alone. Pi then knows a selection exists and does not
+copy the last reply instead. Overlays, selections extending outside the editor
+and ambiguous alignments keep Pi's native behavior.
 
 These checks do not guarantee compatibility with future releases. When
 updating the pinned development SDK, recheck both contracts on the new host.

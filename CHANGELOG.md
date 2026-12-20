@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Copy selected text from the unsent prompt in Pi fullscreen without the frame, centering spaces or display wraps. Preserve typed indentation and line breaks. `Alt+C` still copies the whole draft, expanding folded pastes.
+
 ## [0.9.0] - 2026-12-20
 
 - Frame completed assistant code blocks with a language label and syntax colors. Keep Pi's incremental rendering while a reply streams.

@@ -6,6 +6,58 @@ type Line = { text: string; indent: number; original?: string };
 type Row = { line: Line; start: number; end: number; left: number };
 export type CopyRow = Row | "frame" | undefined;
 
+// Only our mounted editor supplies this method. A widget with similar-looking
+// rails (or a replacement editor) is not evidence that a draft was painted.
+export const DRAFT_SELECTION = Symbol("pi1337.draftSelection");
+export type SelectionSnapshot = { width: number; lines: readonly string[]; rows: readonly CopyRow[] };
+
+/** Align Pi's own visible editor chunks with the public, unexpanded lines.
+ * Pi keeps spaces at word wraps and pads with ASCII spaces. Consume only
+ * matching source characters, never screen padding or the end cursor cell.
+ * Work on copy, not while typing or during spinner repaints. */
+export function draftCopyRows(
+	source: readonly string[], painted: readonly string[], left: number,
+	anchor: { row: number; line: number; start: number },
+): CopyRow[] | undefined {
+	const rows: CopyRow[] = [];
+	let index = anchor.line, start = anchor.start;
+	if (!painted[anchor.row] || source[index] === undefined || start < 0 || start > source[index].length) return;
+	// A scrolled window may begin partway through a line. Walk back from
+	// the painted cursor, never search the draft for a matching substring.
+	for (let i = anchor.row - 1; i >= 0; i--) {
+		if (start === 0) {
+			if (--index < 0) return;
+			start = source[index].length;
+		}
+		const row = painted[i];
+		let length = row.length;
+		while (length && row[length - 1] === " ") {
+			if (source[index][start - 1] === " ") start--;
+			length--;
+		}
+		// If a run of spaces continues offscreen we cannot distinguish
+		// its visible suffix from padding. Do not copy any hidden spaces.
+		if (i === 0 && length === 0 && start > 0) return;
+		start -= length;
+		if (start < 0 || !source[index].startsWith(row.slice(0, length), start)) return;
+	}
+	let line: Line = { text: source[index], indent: 0 };
+	for (const [i, row] of painted.entries()) {
+		if (i === anchor.row && (index !== anchor.line || start !== anchor.start)) return;
+		let end = start;
+		while (end - start < row.length && row[end - start] === line.text[end]) end++;
+		if ((start === end && line.text.length > 0) || /[^ ]/.test(row.slice(end - start))) return;
+		rows.push({ line, start, end, left });
+		start = end;
+		if (end === line.text.length && i + 1 < painted.length) {
+			if (++index >= source.length) return;
+			line = { text: source[index], indent: 0 };
+			start = 0;
+		}
+	}
+	return rows;
+}
+
 function commonIndent(lines: string[]): string {
 	let prefix: string | undefined;
 	for (const line of lines) {

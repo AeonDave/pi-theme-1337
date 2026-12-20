@@ -45,7 +45,11 @@ Pi extension API ─> index.ts ─> editor.ts ─> frame.ts
 The prompt reads a folded paste when it can supply the leading `!` or `!!` shell marker.
 The draft meter and shell marker share the same invalidation points, so spinner ticks
 do not expand the draft again. The copy shortcut asks Pi for the current editor's text
-through `ctx.ui.getEditorText()`, including folded pastes.
+through `ctx.ui.getEditorText()`, including folded pastes. In contrast,
+[fullscreen mouse copy](code-cards.md#copying-an-unsent-prompt) maps only
+selected, visible draft text. The editor keeps references to its last raw and
+framed rows and drops them on invalidation. The existing selection adapter
+requests the logical row map on demand, never on a spinner tick.
 
 The editor wrapper asks Pi's base editor to render at the space available inside the frame. A pure formatter removes the host's top and bottom rules, adds the rounded outline and side gutters, then centers the result. The prompt marker and spinner occupy reserved gutters; a status row appears inside the bottom edge when autocomplete is closed.
 
