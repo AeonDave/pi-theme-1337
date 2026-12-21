@@ -18,7 +18,7 @@ const block = (name: string, count: number) => ({
 	render: () => Array.from({ length: count }, (_, i) => `${name} ${i}`), invalidate() {},
 });
 
-function dock() {
+function dock(openFlow?: () => void) {
 	const terminal = { rows: 24, columns: 80 };
 	// Pi mounts the same seven containers as TUI children and as viewport entries.
 	// In particular, the editor itself is NOT the layout leaf: its parent is.
@@ -31,6 +31,7 @@ function dock() {
 	const editor = makeFramedEditorFactory({
 		ctx: { cwd: "/work", model: undefined, ui: { theme } } as unknown as ExtensionContext,
 		getPersona: () => undefined, getSessionName: () => undefined, getContextUsage: () => undefined,
+		getFlowStatus: () => openFlow ? "● Flow" : undefined, openFlow,
 		getCost: () => "~$1.00", isWorking: () => true, spinnerFrame: () => "⠹",
 		getEffectRows: (width, rows, available) => enabled ? fire.render(width, rows, 0, available()) : [],
 		bindTui() {}, maxWidth: 100, minMargin: 2,
@@ -54,8 +55,8 @@ function dock() {
 			assert.equal(lines.length, terminal.rows);
 			for (const line of lines) assert.ok(visibleWidth(line) <= terminal.columns);
 			const box = frame.root.children[1].children.find(child => child.component === editorBox)!;
-			const click = (row: number, type: TuiMouseEvent["type"] = "click") => editorBox.handleMouse({
-				type, button: "left", x: 8, y: row - box.rect.y, screenX: 8, screenY: row,
+			const click = (row: number, type: TuiMouseEvent["type"] = "click", x = 8) => editorBox.handleMouse({
+				type, button: "left", x, y: row - box.rect.y, screenX: x, screenY: row,
 				width: box.rect.width, height: box.rect.height, ctrl: false, alt: false, shift: false,
 			});
 			const effect = lines.filter(line => /[▄▀█]/.test(line) && !/[│╭╰]/.test(line));
@@ -142,8 +143,33 @@ test("fullscreen: all dock siblings and wrapped input count, and mouse follows t
 	assert.equal(d.paint().effect.length, 5, "space reclaimed without restarting the run");
 });
 
+test("Flow follows the actual dock and margins through resizing, effects and a multi-line draft", () => {
+	let opens = 0;
+	const d = dock(() => opens++);
+	d.editor.setText("one\ntwo\nthree");
+	d.widgetsAbove.addChild(block("Agents", 3));
+	d.widgetsBelow.addChild(block("Avatar", 2));
+	for (const width of [80, 160, 40]) {
+		d.terminal.columns = width;
+		for (const enabled of [true, false]) {
+			const { lines, click } = d.paint(enabled);
+			const y = lines.findIndex(line => line.includes("● Flow ↗"));
+			assert.ok(y > 0);
+			const x = visibleWidth(lines[y].split("● Flow")[0]) + 3;
+			const before = d.editor.getCursor();
+			const prior = opens;
+			for (const type of ["press", "drag", "release"] as const) click(y, type, x);
+			assert.equal(opens, prior);
+			assert.ok(click(y, "click", x)?.handled);
+			assert.equal(opens, prior + 1);
+			assert.deepEqual(d.editor.getCursor(), before);
+		}
+	}
+});
+
 test("fullscreen: the menu, not the strip, owns its last row and the click on it", async () => {
-	const d = dock();
+	let opens = 0;
+	const d = dock(() => opens++);
 	d.widgetsAbove.addChild(new Spacer(1));
 	d.widgetsAbove.addChild(block("Todos", 15));
 	d.editor.setAutocompleteProvider({
@@ -167,6 +193,11 @@ test("fullscreen: the menu, not the strip, owns its last row and the click on it
 	assert.equal(active.effect.length, 2);
 	assert.deepEqual(active.raw.slice(-5), plain.raw.slice(-5));
 	assert.ok(active.lines.at(-1)?.includes("LAST"));
+	const row = active.lines.findIndex(line => line.includes("● Flow ↗"));
+	assert.equal(row, active.lines.length - 3);
+	active.click(row, "click", active.lines[row].indexOf("Flow"));
+	assert.equal(opens, 1);
+	assert.ok(d.editor.isShowingAutocomplete());
 	assert.ok(active.click(active.lines.length - 1)?.handled);
 	assert.equal(d.editor.getText(), "@last");
 });

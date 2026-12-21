@@ -37,7 +37,7 @@ import {
 	stableEmojiWidth,
 	usageLevel,
 } from "./format.ts";
-import { editorWidthFor, frameEditor, GUTTER, lastRuleIndex, ROUNDED, statusSlotWidth, type RowCandidate } from "./frame.ts";
+import { editorWidthFor, layoutFrame, GUTTER, lastRuleIndex, ROUNDED, statusSlotWidth, type RowCandidate } from "./frame.ts";
 import { DRAFT_SELECTION, draftCopyRows, type SelectionSnapshot } from "./selection-rows.ts";
 import type { QuotaView, QuotaViewWindow } from "./quota.ts";
 import type { Activity } from "./tool-activity.ts";
@@ -87,9 +87,18 @@ export const SESSION_MIN_COLUMNS = 10;
  */
 export const ACTIVITY_MIN_COLUMNS = 8;
 
+/** Only the bounded count can become frame text; never mirror arbitrary statuses. */
+function flowAlerts(status: string | undefined): number | undefined {
+	if (status === "● Flow") return 0;
+	const match = status && status.length <= 24 && /^● Flow · ([1-9]\d{0,5}) alerts?$/.exec(status);
+	return match ? Number(match[1]) : undefined;
+}
+
 export interface FramedEditorDeps {
 	ctx: ExtensionContext;
 	getPersona: () => string | undefined;
+	getFlowStatus?: () => string | undefined;
+	openFlow?: () => void;
 	/** Current git branch from Pi's footer data (null = not a repo). */
 	getGitBranch?: () => string | null | undefined;
 	/** Cached Git counts; each nonzero count is a removable whole badge. */
@@ -168,6 +177,7 @@ class FramedEditor extends CustomEditor {
 	private draftLabelCache: string | undefined;
 	/** Height on screen, not the target of an unpainted animation tick. */
 	private paintedEffect: { width: number; height: number } | undefined;
+	private paintedFlow?: { width: number; x: number; end: number; y: number };
 	private paintedDraft?: { width: number; lines: readonly string[]; raw: string[]; top: number; left: number; padding: number };
 	private measuringDock = false;
 
@@ -298,6 +308,13 @@ class FramedEditor extends CustomEditor {
 			handleMouse?: (this: FramedEditor, value: TuiMouseEvent) => TuiMouseEventResult | undefined;
 		}).handleMouse;
 		if (!base || !event || typeof event !== "object") return undefined;
+		const hit = this.paintedFlow;
+		if (hit && event.type === "click" && event.button === "left" && (event.clickCount ?? 1) === 1 &&
+			!event.ctrl && !event.shift && !event.alt && event.width === hit.width && event.y === hit.y &&
+			event.x >= hit.x && event.x < hit.end && flowAlerts(this.deps.getFlowStatus?.()) !== undefined && this.deps.openFlow) {
+			this.deps.openFlow();
+			return { handled: true, render: false };
+		}
 		const mouse = event as { x?: unknown; width?: unknown };
 		if (typeof mouse.x !== "number" || typeof mouse.width !== "number") {
 			const result = base.call(this, event);
@@ -358,6 +375,7 @@ class FramedEditor extends CustomEditor {
 	}
 
 	render(width: number): string[] {
+		this.paintedFlow = undefined;
 		this.deps.onFrameRender?.();
 		const { ctx, maxWidth, minMargin } = this.deps;
 
@@ -594,7 +612,7 @@ class FramedEditor extends CustomEditor {
 		});
 		if (last || quotaOne) statusRight.push({}); // the empty rung always fits: whole or not at all
 
-		// The border's one label is the model identity, top-right. Thinking level is
+		// The top border's label is the model identity, top-right. Thinking level is
 		// named only for a reasoning model, by Pi's own lowercase names, each in the
 		// palette's thinking token: `off`, a missing level, and any text the host
 		// did not define show nothing.
@@ -613,7 +631,16 @@ class FramedEditor extends CustomEditor {
 			...(levelTail ? [{ flex: model, post: levelTail }] : []),
 			{ flex: model },
 		];
-		const framed = frameEditor(raw, {
+		// Only render known states, never arbitrary extension status text or URLs.
+		const flow = this.deps.getFlowStatus?.();
+		const alerts = flowAlerts(flow);
+		const ready = alerts !== undefined && !!this.deps.openFlow;
+		const warning = alerts ? theme.fg("warning", `  ⚠ ${alerts}`) : "";
+		const flowLabel = ready ? theme.fg("success", "●") + accent(" Flow") + warning + accent(" ↗")
+			: flow === "◌ Flow · reconnecting" ? theme.fg("warning", "◌ Flow")
+			: flow === "! Flow · unavailable" ? theme.fg("error", "! Flow") : undefined;
+		const { rows: framed, flow: hit } = layoutFrame(raw, {
+			flowLabel,
 			boxWidth,
 			leftMargin,
 			style: ROUNDED,
@@ -630,6 +657,7 @@ class FramedEditor extends CustomEditor {
 		});
 		const effect = this.deps.getEffectRows?.(width, this.tui.terminal.rows, () => this.effectBudget(width, framed.length)) ?? [];
 		this.paintedEffect = effect.length ? { width, height: effect.length } : undefined;
+		if (ready && hit) this.paintedFlow = { ...hit, width, y: hit.y + effect.length };
 		const lines = effect.length ? [...effect, ...framed] : framed;
 		this.paintedDraft = this.tui.mode === "fullscreen" ? {
 			width, lines, raw, top: effect.length + 1, left: leftMargin + 1 + GUTTER,

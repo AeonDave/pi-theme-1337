@@ -213,7 +213,7 @@ box **and** the fixed prompt gutter shift it correctly — no cursor math needed
   owned by terminal text selection. Editing, autocomplete, history, and keybindings
   stay the base class's. Never swallow input. The clean-copy feature stays in
   a top-level `registerShortcut` so the active editor always owns its key handling.
-- **The border carries exactly one label: the model identity, top-right.**
+- **The top border carries only the model identity, top-right.**
   `frameEditor` takes a `borderLabel` ladder (`RowCandidate[]`, widest first).
   The top row is corner, at least two rule cells, a space, the label, a space,
   exactly two rule cells, corner — `╭─… provider/model · level ──╮` — and is
@@ -226,12 +226,13 @@ box **and** the fixed prompt gutter shift it correctly — no cursor math needed
   rung fits, only a lone `…` would, or the label has nothing visible (a model
   id that sanitizes to nothing offers no rung at all, so there is never a bare
   `provider/`), the border is the plain rule, byte-identical to an unlabelled
-  one. Nothing else enters the border and the
-  bottom border stays plain: the model identity rarely changes, so it earns a
-  fixed place and frees the status row for what does change. Don't add a second
-  label, don't re-add a footer line, and don't add an extension-status row
-  (tried; permanent statuses turned it into noise — third parties keep the chat
-  log / widgets). Inside the box: the prompt sigil + spinner (row 0 gutters) and
+  one. The bottom-right border may carry only the optional Flow control.
+  Accept only the known `flow` statuses and optional bounded numeric alert count
+  from footer data; unknown/absent or too narrow
+  means a plain bottom edge. Only an unmodified left click on the last painted
+  ready label sends `pi-persona-flow:open` with version 1 and this session ID.
+  Never handle a URL/token, claim drag events, add rows or poll. Flow owns the
+  browser launch. Inside the box: the prompt sigil + spinner (row 0 gutters) and
   the status row; the footer is empty. The sigil reacts to bash mode through
   one predicate, `bashInputMode` (none / context / excluded), which trims
   leading whitespace as the host does: a leading `!` flips `›` to a

@@ -36,6 +36,7 @@ With `pi-persona`, the first background task picks a wind direction. More tasks 
 
 ## What it adds
 
+- **Optional Flow shortcut.** With a compatible [pi-persona-flow](https://github.com/AeonDave/pi-persona-flow) attached, left-click **● Flow ↗** on the bottom-right border to open the shared dashboard in the current workspace. The optional **⚠ N** counts active signals across all workspaces, including ones acknowledged locally in a browser. **◌ Flow** means reconnecting; **! Flow** means unavailable. Without Flow, the border stays plain. If mouse input is unavailable or the frame is too narrow, use `/dashboard`. The theme never receives the dashboard URL or token.
 - **A framed prompt.** The startup header shows the active palette and workspace. The top edge of the editor shows the model and its active thinking level. Each palette has its own spinner.
 - **Fullscreen navigation.** Matches use the palette's accent. Pi inverts the current one so you can follow it as you jump between results. A bright scrollbar thumb marks your position in the chat.
 - **A slim status row.** Colored text and thin chevrons sit directly on the terminal background. For example, `main › +1 › ~2 › ?1` means one staged entry, two modified entries and one untracked entry on `main`. Conflicts use `!`. A clean branch shows just its name.

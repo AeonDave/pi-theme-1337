@@ -965,6 +965,15 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 			makeFramedEditorFactory({
 				ctx,
 				getPersona: () => footerData?.getExtensionStatuses().get(PERSONA_STATUS_KEY) || undefined,
+				// Optional, session-local Flow bridge. Only Flow knows the address and credentials.
+				getFlowStatus: () => ownedFooterGeneration === thisFooterGeneration
+					? footerData?.getExtensionStatuses().get("flow") : undefined,
+				openFlow: () => {
+					if (!chromeActive || displaced || editorDisplaced(ctx) || ownedFooterGeneration !== thisFooterGeneration) return;
+					try {
+						pi.events.emit("pi-persona-flow:open", { version: 1, sessionId: ctx.sessionManager.getSessionId() });
+					} catch { /* The runtime can be disposed during a reload. */ }
+				},
 				getGitBranch: () => footerData?.getGitBranch(),
 				getGitStatus: () => gitStatus?.get(ctx.cwd),
 				statusStyle: rowStyle,

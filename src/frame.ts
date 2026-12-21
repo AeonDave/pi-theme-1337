@@ -5,8 +5,8 @@
  * inline), a bottom `─` rule, then any autocomplete rows. `frameEditor` takes
  * that raw output, drops the two rules, and rebuilds a centered box around the
  * editor content. Autocomplete stays below the box at Pi's original row indices.
- * The border carries exactly one label, the model identity at the top-right;
- * the rest of the chrome lives inside: the prompt sigil and spinner sit in the
+ * Model identity sits at the top-right, the optional Flow control at the bottom-right.
+ * The rest of the chrome lives inside: the prompt sigil and spinner sit in the
  * first row's side gutters, and a status row (where you are, left; the
  * session's state, right) sits above the bottom edge when autocomplete is closed.
  *
@@ -35,7 +35,7 @@ export const ROUNDED: BorderStyle = { tl: "╭", tr: "╮", bl: "╰", br: "╯"
 /** Columns reserved on each side of every body row for the chrome gutters. */
 export const GUTTER = 2;
 
-/** Rule cells the top label keeps on its left (at least) and its right (exactly). */
+/** Rule cells each label keeps on its left (at least) and its right (exactly). */
 const LABEL_RULE = 2;
 
 /**
@@ -68,6 +68,8 @@ export interface FrameOptions {
 	 * at its right end: `╭──… label ──╮`. No rung that fits → the plain rule.
 	 */
 	borderLabel?: RowCandidate[];
+	/** Whole, pre-colored Flow label. No room → no label and no hit target. */
+	flowLabel?: string;
 	/** Pre-colored prompt sigil (1 col) placed in the first row's left gutter. */
 	prompt?: string;
 	/** Pre-colored first spinner row; empty when idle/waiting. */
@@ -182,16 +184,19 @@ export function scrollMarker(rule: string | undefined, glyph: "↑" | "↓"): st
 }
 
 /**
- * The top edge, `boxWidth` columns: `╭─…─╮`, or `╭─… label ──╮` when a rung of
+ * A horizontal edge, `boxWidth` columns: `╭─…─╮`, or `╭─… label ──╮` when a rung of
  * `label` fits with at least two rule cells on its left. The label is measured
  * with the shared ruler and sits between single spaces; the rule pieces are
  * colored on their own so the label keeps its colors. A rung that only trims
  * to a lone `…`, or shows nothing visible, is noise, not a label: the rule
  * stays plain then.
  */
-function topEdge(style: BorderStyle, border: (text: string) => string, boxWidth: number, label: RowCandidate[] | undefined): string {
+function edge(options: FrameOptions, side: "top" | "bottom"): { row: string; hit?: { x: number; end: number } } {
+	const { style, boxWidth, border, leftMargin } = options;
+	const [left, right] = side === "top" ? [style.tl, style.tr] : [style.bl, style.br];
+	const label = side === "top" ? options.borderLabel : options.flowLabel ? [{ pre: options.flowLabel }] : undefined;
 	const interior = Math.max(0, boxWidth - 2);
-	const plain = border(style.tl + style.h.repeat(interior) + style.tr);
+	const plain = { row: border(left + style.h.repeat(interior) + right) };
 	if (!label || label.length === 0) return plain;
 	const room = interior - LABEL_RULE - 2 - LABEL_RULE;
 	const shown = fitSegment(label, room);
@@ -199,11 +204,14 @@ function topEdge(style: BorderStyle, border: (text: string) => string, boxWidth:
 	if (shown === undefined) return plain;
 	const visible = stripAnsi(shown).trim();
 	if (!visible || visible === "…" || visibleWidth(visible) === 0) return plain;
-	const lead = interior - 2 - LABEL_RULE - visibleWidth(shown);
+	const labelWidth = visibleWidth(shown);
+	const lead = interior - 2 - LABEL_RULE - labelWidth;
 	if (lead < LABEL_RULE) return plain;
-	const row = `${border(style.tl + style.h.repeat(lead))} ${shown} ${border(style.h.repeat(LABEL_RULE) + style.tr)}`;
-	// Defense-in-depth: a residual mismeasure must never change the box width.
-	return visibleWidth(row) === boxWidth ? row : plain;
+	const row = `${border(left + style.h.repeat(lead))} ${shown} ${border(style.h.repeat(LABEL_RULE) + right)}`;
+	if (visibleWidth(row) !== boxWidth) return plain;
+	if (side === "top") return { row };
+	const x = Math.max(0, leftMargin) + lead + 2; // left corner, rule and space
+	return { row, hit: { x, end: x + labelWidth } };
 }
 
 /**
@@ -310,10 +318,15 @@ function fit(line: string, width: number): string {
 }
 
 export function frameEditor(raw: string[], options: FrameOptions): string[] {
-	if (raw.length < 2) return raw;
+	return layoutFrame(raw, options).rows;
+}
+
+/** Report the painted cells, not a second approximation based on terminal height. */
+export function layoutFrame(raw: string[], options: FrameOptions): { rows: string[]; flow?: { x: number; end: number; y: number } } {
+	if (raw.length < 2) return { rows: raw };
 	// A two-rail frame cannot exist in fewer than two columns; the editor factory
 	// normally falls back before this point, but keep the pure seam non-overflowing.
-	if (options.boxWidth < 2 + GUTTER + 1 + Math.max(1, options.spinnerColumns ?? 1)) return [];
+	if (options.boxWidth < 2 + GUTTER + 1 + Math.max(1, options.spinnerColumns ?? 1)) return { rows: [] };
 
 	const bottomIdx = lastRuleIndex(raw);
 	const content = raw.slice(1, Math.max(1, bottomIdx)); // editor lines (rules dropped)
@@ -326,8 +339,8 @@ export function frameEditor(raw: string[], options: FrameOptions): string[] {
 	const spinnerColumns = Math.max(1, options.spinnerColumns ?? 1);
 	const editorWidth = editorWidthFor(boxWidth, spinnerColumns); // width the editor was rendered at
 
-	const top = `${pad}${topEdge(style, border, boxWidth, options.borderLabel)}`;
-	const bottom = `${pad}${border(style.bl + style.h.repeat(INT) + style.br)}`;
+	const top = pad + edge(options, "top").row;
+	const bottom = edge(options, "bottom");
 
 	const prompt = options.prompt ?? "";
 	const spinner = options.spinner ?? "";
@@ -364,9 +377,10 @@ export function frameEditor(raw: string[], options: FrameOptions): string[] {
 		const statusGutter = slotWidth ? fit(`${statusLogo}${down && content.length === 1 ? border(down) : " "}`, slotWidth) : "";
 		rows.push(`${pad}${v}${interior}${statusGutter}${v}`);
 	}
-	rows.push(bottom);
+	const flow = bottom.hit && { ...bottom.hit, y: rows.length };
+	rows.push(pad + bottom.row);
 	for (const line of below) {
 		rows.push(`${pad}${" ".repeat(1 + GUTTER)}${fit(line, editorWidth)}${" ".repeat(1 + GUTTER)}`);
 	}
-	return rows;
+	return { rows, flow };
 }

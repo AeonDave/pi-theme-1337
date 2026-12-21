@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Show a palette-aware Flow shortcut and optional live alert count in the bottom-right editor border when pi-persona-flow is attached. A left click asks Flow to open its shared dashboard without putting a URL in the frame or adding a row.
+
 - Mark sent prompts with a single `>` in a rounded accent border. Reuse Pi's existing padding rows and keep the frame out of fullscreen text copies.
 - Copy selected text from the unsent prompt in Pi fullscreen without the frame, centering spaces or display wraps. Preserve typed indentation and line breaks. `Alt+C` still copies the whole draft, expanding folded pastes.
 

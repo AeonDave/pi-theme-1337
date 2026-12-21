@@ -56,6 +56,7 @@ async function fixture(t: TestContext, mode: "tui" | "rpc" | "json" | "print" = 
 		text: identity, selectedText: identity, description: identity, selectedDescription: identity, scrollIndicator: identity,
 	} };
 	const statuses = new Map<string, string>();
+	const requests: Array<[string, unknown]> = [];
 	const entries: { type: string; message?: { role: string; usage: { cost: { total: number } } } }[] = [];
 	let entryReads = 0;
 	let usage: { tokens: number | null; contextWindow: number; percent: number | null } = { tokens: null, contextWindow: 200_000, percent: null };
@@ -65,7 +66,7 @@ async function fixture(t: TestContext, mode: "tui" | "rpc" | "json" | "print" = 
 		hasUI: mode === "tui" || mode === "rpc", mode, cwd: dir, model,
 		get thinkingLevel() { thinkingReads++; return thinkingLevel; },
 		modelRegistry: { isUsingOAuth: () => oauth },
-		sessionManager: { getEntries: () => { entryReads++; return entries; }, getSessionName: () => undefined },
+		sessionManager: { getEntries: () => { entryReads++; return entries; }, getSessionName: () => undefined, getSessionId: () => "test-session" },
 		getContextUsage: () => usage, isIdle: () => idle,
 		ui: {
 			theme, setTheme: () => { themeChanges++; return { success: true }; },
@@ -113,6 +114,7 @@ async function fixture(t: TestContext, mode: "tui" | "rpc" | "json" | "print" = 
 		}
 	});
 	pi1337({
+		events: { emit(channel: string, payload: unknown) { requests.push([channel, payload]); } },
 		on(name: string, handler: (event: Record<string, unknown>, ctx: ExtensionContext) => unknown) { handlers.set(name, handler); },
 		registerCommand(_name: string, command: { handler: (args: string, ctx: ExtensionContext) => unknown }) {
 			commandHandler = args => command.handler(args, ctx);
@@ -162,7 +164,7 @@ async function fixture(t: TestContext, mode: "tui" | "rpc" | "json" | "print" = 
 			assert.ok(handler, `missing ${name} handler`);
 			await handler({ type: name, ...fields }, ctx);
 		},
-		statuses,
+		statuses, requests, currentEditor: () => editor,
 		/** Record one assistant message's spend, as Pi appends it to the session. */
 		spend(total: number) { entries.push({ type: "message", message: { role: "assistant", usage: { cost: { total } } } }); },
 		entryReads: () => entryReads,
@@ -205,6 +207,55 @@ async function fixture(t: TestContext, mode: "tui" | "rpc" | "json" | "print" = 
 		themeChanges: () => themeChanges,
 	};
 }
+
+test("Flow attention counts use only bounded numeric status and the entire label is clickable", async t => {
+	const f = await fixture(t);
+	f.statuses.set("flow", "● Flow · 3 alerts");
+	const rows = f.render();
+	const bottom = stripAnsi(rows.at(-1)!);
+	assert.match(bottom, / ● Flow  ⚠ 3 ↗ ──╯$/);
+	const x = bottom.indexOf("⚠"), y = rows.length - 1;
+	f.currentEditor()!.handleMouse?.({ type: "click", button: "left", x, y, width: 100, height: rows.length, screenX: x, screenY: y, shift: false, alt: false, ctrl: false });
+	assert.equal(f.requests.length, 1);
+	f.statuses.set("flow", "● Flow · 9999999999 alerts");
+	assert.ok(!f.text().includes("Flow"));
+});
+
+test("Flow is an optional bottom-right action, never an address or an extra row", async (t) => {
+	const f = await fixture(t);
+	const before = f.render();
+	const editor = f.currentEditor()!;
+	f.statuses.set("flow", "flow http://127.0.0.1/?token=CANARY");
+	assert.deepEqual(f.render(), before, "unknown and old status strings stay off the frame");
+	f.statuses.set("flow", "● Flow");
+	const rows = f.render();
+	assert.deepEqual(rows.slice(0, -1), before.slice(0, -1));
+	const bottom = stripAnsi(rows.at(-1)!);
+	assert.match(bottom, /╰─+ ● Flow ↗ ──╯$/);
+	assert.equal(bottom.length, stripAnsi(before.at(-1)!).length);
+	const x = bottom.indexOf("● Flow"), y = rows.length - 1;
+	const click = { type: "click", button: "left", x, y, width: 100, height: rows.length, screenX: x, screenY: y, shift: false, alt: false, ctrl: false } as const;
+	for (const miss of [{ x: x - 1 }, { x: x + 8 }, { y: y - 1 }, { ctrl: true }, { width: 99 }, { clickCount: 2 }, { button: "right" }, { type: "drag" }] as const) {
+		editor.handleMouse?.({ ...click, ...miss });
+		f.render();
+	}
+	assert.deepEqual(f.requests, []);
+	assert.equal(editor.handleMouse?.({ ...click, x: x + 7 })?.handled, true);
+	assert.deepEqual(f.requests, [["pi-persona-flow:open", { version: 1, sessionId: "test-session" }]]);
+	f.statuses.delete("flow");
+	editor.handleMouse?.(click);
+	assert.deepEqual(f.render(), before);
+	for (const [status, suffix] of [["◌ Flow · reconnecting", "◌ Flow"], ["! Flow · unavailable", "! Flow"]]) {
+		f.statuses.set("flow", status);
+		assert.ok(stripAnsi(f.render().at(-1)!).endsWith(` ${suffix} ──╯`));
+		editor.handleMouse?.({ ...click, x: x + 3 });
+	}
+	f.statuses.set("flow", "● Flow");
+	f.render();
+	await f.toggle();
+	editor.handleMouse?.(click);
+	assert.equal(f.requests.length, 1, "stale and disabled actions never open a browser");
+});
 
 for (const columns of [1, 2, 3] as const) {
 	test(`sidecar-loaded two-row spinner is generic for ${columns}-column profiles`, async (t) => {

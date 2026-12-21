@@ -288,11 +288,13 @@ function editorScene(s: Session, width: number): Lines {
 	const runClock = createRunClock(); // started for 6g only: the earlier frames show the tool label alone
 	let working = false;
 	const now = 70_000; // injected clock: every call below has outlived the grace period
-	const make = (options: { reasoning: boolean; level?: string; persona?: string; delta?: string; maxWidth?: number; provider?: string; id?: string; quota?: QuotaView; session?: string; effectRows?: (width: number, terminalRows: number) => string[] }) => {
+	const make = (options: { reasoning: boolean; level?: string; persona?: string; flow?: boolean; delta?: string; maxWidth?: number; provider?: string; id?: string; quota?: QuotaView; session?: string; effectRows?: (width: number, terminalRows: number) => string[] }) => {
 		const editor = makeFramedEditorFactory({
 			ctx: { cwd: CWD, model: { id: options.id ?? "claude-opus-4-8", provider: options.provider ?? "anthropic", reasoning: options.reasoning }, ui: { theme: s.theme } } as unknown as ExtensionContext,
 			getThinkingLevel: () => options.level ?? "high",
 			getPersona: () => options.persona,
+			getFlowStatus: () => options.flow ? working ? "● Flow · 3 alerts" : "● Flow" : undefined,
+			openFlow() {},
 			getGitBranch: () => "feat/tool-runs",
 			getGitStatus: () => ({ staged: 2, modified: 1, untracked: 1, conflicted: 0 }),
 			statusStyle: "segmented",
@@ -324,8 +326,8 @@ function editorScene(s: Session, width: number): Lines {
 	};
 	const out: Lines = [];
 	const frame = (editor: ReturnType<typeof make>, text: string) => out.push(...caption(s, width, text), ...editor.render(width));
-	const persona = make({ reasoning: true, persona: "💻 Dev", delta: "+$1.24" });
-	frame(persona, "6a. idle: model · level in the border; usage, cost, run delta and a persona");
+	const persona = make({ reasoning: true, persona: "💻 Dev", delta: "+$1.24", flow: true });
+	frame(persona, "6a. idle: model · level above, optional Flow shortcut below");
 	frame(make({ reasoning: false, provider: "openai", id: "gpt-4.1" }), "6b. a reasoning-off model, no persona, no run yet");
 	frame(make({ reasoning: true, persona: "💻 Dev", delta: "+$1.24", maxWidth: 48 }), "6c. a narrow box: ornaments go first, then detail");
 	working = true;

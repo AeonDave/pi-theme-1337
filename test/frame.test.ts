@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { editorWidthFor, frameEditor, GUTTER, isRuleLine, lastRuleIndex, layoutRow, resolveSegment, ROUNDED, scrollMarker } from "../src/frame.ts";
+import { editorWidthFor, frameEditor, layoutFrame, GUTTER, isRuleLine, lastRuleIndex, layoutRow, resolveSegment, ROUNDED, scrollMarker } from "../src/frame.ts";
 import { stripAnsi, visibleWidth, useTerminalMetrics } from "../src/width.ts";
 import { visibleWidth as hostVisibleWidth, truncateToWidth as hostTruncateToWidth } from "@earendil-works/pi-tui";
 
@@ -611,7 +611,26 @@ test("no fitting rung leaves the border byte-identical to a frame without a labe
 	assert.equal(lone[0], `╭${"─".repeat(7)}╮`);
 });
 
-test("the bottom border stays plain and the label never enters the body, scroll markers or autocomplete rows", () => {
+test("the optional Flow control is whole or absent and has exactly its own painted hit region", () => {
+	const flowLabel = "\x1b[32m● Flow ↗\x1b[0m";
+	for (let boxWidth = 9; boxWidth <= 120; boxWidth++) {
+		const opts = { boxWidth, style: ROUNDED, border: id, leftMargin: 5, borderLabel: LABEL_LADDERS.long };
+		const raw = BOX_RAW(boxWidth);
+		const plain = frameEditor(raw, opts);
+		const { rows, flow } = layoutFrame(raw, { ...opts, flowLabel });
+		assert.deepEqual(rows.slice(0, -1), plain.slice(0, -1));
+		assert.equal(hostVisibleWidth(rows.at(-1)!), boxWidth + 5);
+		if (boxWidth < hostVisibleWidth(flowLabel) + 8) {
+			assert.equal(flow, undefined);
+			assert.deepEqual(rows, plain);
+		} else {
+			assert.ok(flow);
+			assert.equal(stripAnsi(rows[flow.y]).slice(flow.x, flow.end), "● Flow ↗");
+		}
+	}
+});
+
+test("without Flow the bottom border stays plain and the model never enters the body, scroll markers or autocomplete rows", () => {
 	const ew = editorWidthFor(40);
 	const raw = [`── ↑ 3 more ${"─".repeat(ew - 12)}`, " one".padEnd(ew), " two".padEnd(ew), `── ↓ 7 more ${"─".repeat(ew - 12)}`, "  /init".padEnd(ew)];
 	const out = frameEditor(raw, { boxWidth: 40, leftMargin: 0, style: ROUNDED, border: id, prompt: "›", statusLeft: "~", borderLabel: LABEL_LADDERS.long });

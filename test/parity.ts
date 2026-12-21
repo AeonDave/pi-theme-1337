@@ -165,6 +165,7 @@ function sweep(): { cases: number; labelled: number; bad: number; overflow: numb
 			],
 			// The top border's one label, in shapes terminals size differently.
 			borderLabel: BORDER_LABELS[i % BORDER_LABELS.length],
+			flowLabel: [undefined, "● Flow ↗", "◌ Flow", "! Flow", "● Flow  ⚠ 12 ↗"][i % 5],
 		});
 		cases++;
 		if (/[^─╭╮ ]/.test(stripAnsi(rows[0] ?? ""))) labelled++;
