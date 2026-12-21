@@ -1,5 +1,5 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import type { CodeCard, CodeCardInput, CodeCardRow, CodeCardStyle } from "./code-card-contract.ts";
+import type { CodeCard, CodeCardInput, CodeCardRow, TranscriptStyle } from "./code-card-contract.ts";
 import { ROUNDED } from "./frame.ts";
 import { codePointAtIndex, isLineSeparator, isLoneSurrogate, isUnsafeCodePoint } from "./format.ts";
 
@@ -28,9 +28,10 @@ aliases.set("python3", "python");
 aliases.set("node", "javascript");
 aliases.set("pwsh", "powershell");
 
-export function codeCardStyle(theme: Pick<Theme, "fg" | "bold">): CodeCardStyle {
+export function codeCardStyle(theme: Pick<Theme, "fg" | "bold">): TranscriptStyle {
 	return {
 		border: text => theme.fg("dim", text),
+		userBorder: text => theme.fg("accent", text),
 		label: text => theme.bold(theme.fg("accent", text)),
 	};
 }

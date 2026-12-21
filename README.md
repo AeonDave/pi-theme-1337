@@ -47,6 +47,9 @@ With `pi-persona`, the status row shows your active persona and the summary repo
 
 ### Code cards and mouse copy
 
+Sent prompts have a rounded accent border marked with just `>`. Drag across
+a prompt in fullscreen to copy its text without the border or marker.
+
 Once a reply finishes, fenced code gets a rounded frame with the language in
 the top edge (`bash`, `python`, `typescript`, …) and Pi's syntax colors.
 In **Pi fullscreen**, drag across the code, even from border to border. The

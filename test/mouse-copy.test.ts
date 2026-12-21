@@ -229,9 +229,9 @@ function setup(cwd: string, options: Options) {
 			document.addChild(new AssistantMessageComponent({ ...message, content: [{ type: "text", text }] }, false, markdownTheme, "", 1, transformers));
 			return screen();
 		},
-		user(text: string) {
+		user(text: string, padding = 2) {
 			document.clear();
-			document.addChild(new UserMessageComponent(text, getMarkdownTheme(), 2, transformers));
+			document.addChild(new UserMessageComponent(text, getMarkdownTheme(), padding, transformers));
 			return screen();
 		},
 		async collect() {
@@ -380,6 +380,31 @@ test("Pi user prose and list continuations are not physical terminal rows", asyn
 		await fixture.drag(point(user, "First", "left-edge"), point(user, "here.", "end"), line);
 	});
 });
+
+for (const padding of [0, 1, 2]) {
+	test(`sent prompt: just > and clean copy across resize and replies (padding ${padding})`, () => withTheme(async fixture => {
+		await fixture.activate();
+		const text = "Check │ this code with a long sentence that wraps.\n\nKeep the > here.";
+		fixture.resize(55);
+		fixture.user(text, padding);
+		fixture.resize(36);
+		const lines = fixture.screen();
+		const top = point(lines, "╭─ > "), bottom = point(lines, "╰─", "end");
+		assert.match(lines[top.y].trim(), /^╭─ > ─+╮$/);
+		assert.ok(lines[bottom.y].includes("╯"));
+		await fixture.drag(top, bottom, text);
+		await fixture.drag(point(lines, "> here", "end"), point(lines, "│ this"), text.slice(6, -1), false);
+		const mixed = fixture.append("Answer.");
+		await fixture.drag(top, point(mixed, "Answer.", "end"), text + "\n\nAnswer.");
+	}));
+}
+
+test("the sent prompt frame does not leak into copy around quotes or native code fences", () => withTheme(async fixture => {
+	await fixture.activate();
+	const lines = fixture.user("Intro\n\n> note\n\n```js\n  a()\n```", 1);
+	assert.equal(lines.filter(line => line.includes("╭")).length, 1);
+	await fixture.drag(point(lines, "╭─ > "), point(lines, "╰─", "end"), "Intro\n\n│ note\n\n```js\n    a()\n```");
+}));
 
 test("same pixels with different line breaks use the latest render", async () => {
 	await withTheme(async fixture => {

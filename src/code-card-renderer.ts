@@ -1,9 +1,11 @@
-import type { Markdown, MarkdownOptions, MarkdownTheme } from "@earendil-works/pi-tui";
-import type { CodeCardLayout, CodeCardMetrics, CodeCardRenderer, CodeCardRendererDependencies, CodeCardStyle } from "./code-card-contract.ts";
+import type { DefaultTextStyle, Markdown, MarkdownOptions, MarkdownTheme } from "@earendil-works/pi-tui";
+import type { CodeCardLayout, CodeCardMetrics, CodeCardRenderer, CodeCardRendererDependencies, TranscriptStyle } from "./code-card-contract.ts";
 import { buildCodeCard } from "./code-cards.ts";
 import { methodHook } from "./code-card-hook.ts";
 import { createMouseCopy } from "./mouse-copy.ts";
-import { cardCopyRows, copyInterval, proseCopyRows, tabbedSource, type CopyRow } from "./selection-rows.ts";
+import { cardCopyRows, copyInterval, proseCopyRows, tabbedSource, type CopyRow, type SelectionSnapshot } from "./selection-rows.ts";
+import { frameUserMessage, USER_INSET } from "./user-card.ts";
+import { isImageProtocolLine } from "./width.ts";
 
 // This describes the private contract tested by probeMarkdown. Only render
 // is wrapped on the prototype. Collect block/token output for one cold render
@@ -15,7 +17,7 @@ type Token = {
 type Lines = readonly string[];
 type Block = { lines: Lines; width: number; nextTokenType?: string; highlightedCode: Map<string, Lines> };
 type HostMarkdown = {
-	text: string; paddingX: number; paddingY: number; theme: MarkdownTheme; defaultTextStyle?: unknown;
+	text: string; paddingX: number; paddingY: number; theme: MarkdownTheme; defaultTextStyle?: DefaultTextStyle;
 	options: MarkdownOptions; cachedText?: string; cachedWidth?: number; cachedLines?: string[];
 	cachedTokens?: WeakRef<{ source: string; tokens: Token[] }>;
 	blocks?: WeakRef<Map<string, Block>>;
@@ -56,7 +58,7 @@ function captureFor(token: Token): Capture | undefined {
 	return { token, logical: [], tasks };
 }
 
-function drawCard(md: HostMarkdown, block: Block, token: Token, width: number, inner: number, metrics: CodeCardMetrics, style: CodeCardStyle) {
+function drawCard(md: HostMarkdown, block: Block, token: Token, width: number, inner: number, metrics: CodeCardMetrics, style: TranscriptStyle) {
 	if (token.type !== "code" || typeof token.text !== "string" || typeof token.raw !== "string" || !completeFence(token.raw) ||
 		md.defaultTextStyle != null || !(block.highlightedCode instanceof Map) || inner !== width - 2 * md.paddingX) return;
 	return buildCodeCard({
@@ -82,7 +84,10 @@ export function createCodeCardRenderer(deps: CodeCardRendererDependencies): Code
 	// attach metadata to a host object or retain a token tree.
 	let layouts = new WeakMap<Lines, CodeCardLayout | CopyRow[]>();
 	const active = () => { try { return enabled && deps.isActive(); } catch { return false; } };
-	const copy = createMouseCopy(deps.metrics, () => active() ? deps.currentTui?.() : undefined);
+	// A user frame and its copy map belong to the same native render. Never
+	// mutate Pi's output array or use equal-looking text as a cache key.
+	let snapshots = new WeakMap<object, { native: Lines; view: SelectionSnapshot }>();
+	const copy = createMouseCopy(deps.metrics, () => active() ? deps.currentTui?.() : undefined, node => snapshots.get(node));
 	const hook = methodHook<HostMarkdown, [number], readonly string[]>();
 
 	// Only keep the row map after the render job, not the weak token/block
@@ -109,14 +114,28 @@ export function createCodeCardRenderer(deps: CodeCardRendererDependencies): Code
 			const mapped = !layout || Array.isArray(layout) ? layout : cardCopyRows(layout, body ?? layout.body);
 			for (let i = 0; i < painted.length; i++) rows.push(mapped?.[i]);
 		}
-		if (cursor === records.fresh.length && rows.length + md.paddingY === lines.length) return rows;
+		if (cursor !== records.fresh.length || rows.length + md.paddingY !== lines.length) return;
+		rows.length = lines.length; // include matching bottom padding, just like the top
+		return rows;
 	}
 
-	function render(md: HostMarkdown, width: number, native: HostMarkdown["render"], style: CodeCardStyle, save = copy.remember) {
+	function render(md: HostMarkdown, width: number, native: HostMarkdown["render"], style: TranscriptStyle) {
 		const options = md.options;
 		const transform = options?.transform;
-		if (typeof transform !== "function" || (md.cachedLines && md.cachedText === md.text && md.cachedWidth === width) ||
-			!Object.isExtensible(md) || Object.hasOwn(md, "renderBlock") || Object.hasOwn(md, "renderToken")) return native.call(md, width);
+		if (typeof transform !== "function") return native.call(md, width);
+		if (md.cachedLines && md.cachedText === md.text && md.cachedWidth === width) {
+			const lines = native.call(md, width);
+			const saved = md.paddingY === 1 ? snapshots.get(md) : undefined;
+			return saved?.native === lines ? saved.view.lines : lines;
+		}
+		if (!Object.isExtensible(md) || Object.hasOwn(md, "renderBlock") || Object.hasOwn(md, "renderToken")) return native.call(md, width);
+		// Pi supplies this pair of options and a blank row on each side only
+		// for user messages. Reserve rail space for width-sensitive transformers;
+		// only the actual user observer can authorize changing a block.
+		const reserve = md.paddingY === 1 && typeof md.defaultTextStyle?.bgColor === "function" &&
+			options.preserveOrderedListMarkers && options.preserveBackslashEscapes &&
+			width - 2 * (md.paddingX + USER_INSET) >= 8 ? 2 * USER_INSET : 0;
+		let userColumns = 0;
 		const nativeBlock = md.renderBlock, nativeToken = md.renderToken;
 		let capture: Capture | undefined;
 		let records: Recordings | undefined;
@@ -143,8 +162,10 @@ export function createCodeCardRenderer(deps: CodeCardRendererDependencies): Code
 			} else {
 				const current = captureFor(token);
 				capture = current;
-				try { nativeBlock.call(this, block, token, next, w, inner); }
-				finally { capture = undefined; }
+				try {
+					nativeBlock.call(this, block, token, next, w - userColumns, inner - userColumns);
+					if (userColumns) block.width = w; // Pi keys reuse by the outer render width.
+				} finally { capture = undefined; }
 				if (current?.logical.length) {
 					try {
 						const rows = proseCopyRows(current.logical, block.lines, this.paddingX, deps.metrics, current.tasks);
@@ -161,15 +182,20 @@ export function createCodeCardRenderer(deps: CodeCardRendererDependencies): Code
 			transform(text, available) {
 				const outer = observing;
 				observing = observation;
-				try { source = transform.call(options, text, available); }
+				const columns = reserve && !isImageProtocolLine(text) ? reserve : 0;
+				try { source = transform.call(options, text, available - columns); }
 				finally { observing = outer; }
 				const surface = observation.surface;
+				// Image protocols are positioned by the host. A transformer can
+				// introduce one even when the original prompt contained only text.
+				if (surface === "user" && columns && (source === text || !isImageProtocolLine(source))) userColumns = columns;
+				const framed = surface === "user" && !userColumns ? undefined : surface;
 				// Rebuild unchanged layouts only when eligibility changes (stream
 				// to final or vice versa), never for ordinary message deltas.
-				if (surfaces.get(md) !== surface) {
+				if (surfaces.get(md) !== framed) {
 					const blocks = md.blocks?.deref();
 					if (blocks instanceof Map) for (const block of blocks.values()) block.width = -1;
-					surfaces.set(md, surface);
+					surfaces.set(md, framed);
 				}
 				if (surface) {
 					records = { fresh: [], reused: new Map() };
@@ -185,7 +211,12 @@ export function createCodeCardRenderer(deps: CodeCardRendererDependencies): Code
 			if (records && md.cachedWidth === width && md.cachedText === md.text) {
 				try {
 					const rows = mapRows(md, lines, source, records);
-					if (rows) save(md, { width, lines, rows });
+					if (rows) {
+						const card = userColumns ? frameUserMessage(lines, rows, width, md.paddingX, style, deps.metrics) : undefined;
+						const view = card ?? { width, lines, rows };
+						snapshots.set(md, { native: lines, view });
+						return view.lines;
+					}
 				} catch { /* preserve native selection on unknown layouts */ }
 			}
 			return lines;
@@ -223,15 +254,14 @@ export function createCodeCardRenderer(deps: CodeCardRendererDependencies): Code
 			},
 		});
 		const md = probe as unknown as HostMarkdown;
-		const style = { border: plain, label: plain };
+		const style = { border: plain, label: plain, userBorder: plain };
 		const first = render(md, 16, md.render, style);
 		if (!first.some(line => line.includes("```txt"))) return false;
 		streaming = false;
 		probe.setText(sample);
-		let result: string | undefined;
-		const lines = render(md, 16, md.render, style, (_component, snapshot) => {
-			result = copyInterval(snapshot.rows, 0, Infinity);
-		});
+		const lines = render(md, 16, md.render, style);
+		const view = snapshots.get(md)?.view;
+		const result = view && copyInterval(view.rows, 0, Infinity);
 		if (!lines.some(line => line.includes("╭─ txt ")) || result !== "ok\n\na\tbcdefgh" ||
 			!lines.every(line => deps.metrics.visibleWidth(line) === 16) || probe.render(16) !== lines ||
 			transforms !== 2 || highlights !== 1) return false;
@@ -243,6 +273,7 @@ export function createCodeCardRenderer(deps: CodeCardRendererDependencies): Code
 		enabled = false;
 		surfaces = new WeakMap();
 		layouts = new WeakMap();
+		snapshots = new WeakMap();
 		copy.disable();
 		hook.disable();
 	}

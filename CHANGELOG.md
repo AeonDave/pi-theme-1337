@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Mark sent prompts with a single `>` in a rounded accent border. Reuse Pi's existing padding rows and keep the frame out of fullscreen text copies.
 - Copy selected text from the unsent prompt in Pi fullscreen without the frame, centering spaces or display wraps. Preserve typed indentation and line breaks. `Alt+C` still copies the whole draft, expanding folded pastes.
 
 ## [0.9.0] - 2026-12-20

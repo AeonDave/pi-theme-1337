@@ -27,7 +27,8 @@
  */
 
 import { existsSync } from "node:fs";
-import type { Color } from "@earendil-works/pi-tui";
+import type { Color, Markdown } from "@earendil-works/pi-tui";
+import { createCodeCardRenderer } from "../src/code-card-renderer.ts";
 import { buildCodeCard, codeCardStyle } from "../src/code-cards.ts";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { editorWidthFor, frameEditor, ROUNDED } from "../src/frame.ts";
@@ -35,7 +36,7 @@ import { chooseBox, stripAnsi, useTerminalMetrics } from "../src/width.ts";
 import { createDoomWind } from "../src/doom-fire.ts";
 import { createDynamicEffect, effectForTheme } from "../src/dynamic-effects.ts";
 import { BUNDLED_THEMES } from "../src/config.ts";
-import { loadThemeFromPath } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
+import { getMarkdownTheme, loadThemeFromPath, setThemeInstance } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
 
 const local = (p: string) => new URL(p, import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
 // The installed bundle is what users run; a source checkout is the fallback, and one whose
@@ -59,7 +60,7 @@ const tui = (await import(pathToFileURL(entry).href)) as {
 	visibleWidth?: (s: string) => number;
 	truncateToWidth?: (s: string, max: number, ellipsis?: string) => string;
 	parseColor?: (hex: string) => Color;
-	Markdown: unknown;
+	Markdown: typeof Markdown;
 	TuiAltScreen: unknown;
 	sliceByColumn: (text: string, start: number, width: number, strict?: boolean) => string;
 	stripTerminalSequences: (text: string) => string;
@@ -252,11 +253,45 @@ function cardSweep(): number {
 	return cases;
 }
 
+function promptSweep(): number {
+	const metrics = { visibleWidth: piVisibleWidth, sliceByColumn: tui.sliceByColumn, stripAnsi: tui.stripTerminalSequences };
+	let cases = 0;
+	for (const name of BUNDLED_THEMES) for (const mode of ["truecolor", "256color"] as const) {
+		const theme = loadThemeFromPath(fileURLToPath(new URL(`../themes/${name}.json`, import.meta.url)), mode);
+		setThemeInstance(theme);
+		const cards = createCodeCardRenderer({ Markdown: tui.Markdown, metrics, isActive: () => true });
+		try {
+			const installed = cards.enable(codeCardStyle(theme));
+			if (!installed.ok) throw new Error(installed.reason);
+			for (const padding of [0, 1]) {
+				// Exercise the chosen bundle's Markdown, not a component bound
+				// to the development SDK's copy of pi-tui.
+				const prompt = new tui.Markdown("Review **this** 界🙂 e\u0301 │\n\n- first\n- second", padding, 1, getMarkdownTheme(), {
+					color: text => theme.fg("userMessageText", text), bgColor: text => theme.bg("userMessageBg", text),
+				}, {
+					preserveOrderedListMarkers: true, preserveBackslashEscapes: true,
+					transform: text => cards.observe(text, { messageType: "user", isStreaming: false }),
+				});
+				for (const width of [14, 17, 40, 79, 120, 241]) {
+					const lines = prompt.render(width);
+					if (!metrics.stripAnsi(lines[0]).trim().startsWith("╭─ > ") || !lines[0].includes(theme.bold(theme.fg("accent", ">"))) ||
+						!lines[1].includes(theme.fg("accent", "│")) || lines.some(line => piVisibleWidth(line) !== width)) {
+						throw new Error(`${name}/${mode}: missing or mismeasured user frame at ${width}, padding ${padding}`);
+					}
+					cases++;
+				}
+			}
+		} finally { cards.dispose(); }
+	}
+	return cases;
+}
+
 // The pass that must hold: production geometry, end to end, against a real editor.
 injectPiMetrics();
 const injected = sweep();
 report("pi-tui ruler (production)", injected);
 console.log(`code cards (production): ${cardSweep()} renders in two color modes, all exact`);
+console.log(`sent prompts (production): ${promptSweep()} renders in two color modes, all exact`);
 const strips = effectSweep();
 console.log(`effect strips (production): ${strips.cases} strip renders across ${BUNDLED_THEMES.length} palettes in two color modes, ${strips.bad} mis-measured rows, ${strips.overflow} wider than the terminal`);
 for (const line of strips.examples) console.log(line);

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { initTheme, UserMessageComponent } from "@earendil-works/pi-coding-agent";
 import { Markdown, sliceByColumn, TuiAltScreen, visibleWidth, type MarkdownTheme } from "@earendil-works/pi-tui";
 import { AssistantMessageComponent } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/components/assistant-message.js";
 import { createCodeCardRenderer } from "../src/code-card-renderer.ts";
@@ -7,7 +8,7 @@ import { stripAnsi } from "../src/width.ts";
 
 const identity = (s: string) => s;
 const metrics = { sliceByColumn, visibleWidth, stripAnsi };
-const style = { border: identity, label: identity };
+const style = { border: identity, label: identity, userBorder: identity };
 const source = "```python\nif ready:\n\tprint('yes')\n```";
 const normalized = "```python\nif ready:\n   print('yes')\n```";
 const message = (text: string): NonNullable<ConstructorParameters<typeof AssistantMessageComponent>[0]> => ({
@@ -93,6 +94,75 @@ test("streaming stays native until complete; unsupported contexts remain stock",
 			assert.deepEqual(rows(candidate), rows(native), text);
 		}
 	} finally { adapter.dispose(); }
+});
+
+test("sent prompts use one > frame in Pi's padding rows, preserve Markdown and reuse warm output", () => {
+	initTheme("dark", false);
+	const cards = createCodeCardRenderer({ Markdown, metrics, isActive: () => true });
+	const text = "Check **this** 界.\n\n```py\nprint(3)\n```";
+	const widths: number[] = [];
+	let highlights = 0;
+	const input = new UserMessageComponent(text, theme(body => { highlights++; return [body]; }), 1, [
+		(s, context) => { widths.push(context.availableWidth); return s; },
+		cards.observe, s => s.replace("this", "that"),
+	]);
+	const stock = input.render(32);
+	try {
+		assert.ok(cards.enable(style).ok);
+		input.invalidate();
+		highlights = 0;
+		widths.length = 0;
+		const first = input.render(32);
+		const plain = first.map(stripAnsi);
+		assert.equal(plain[0], " ╭─ > " + "─".repeat(24) + "╮ ");
+		assert.equal(plain.at(-1), " ╰" + "─".repeat(28) + "╯ ");
+		assert.equal(plain.length, stock.length, "reuse the existing blank top and bottom padding");
+		assert.ok(plain.every(line => visibleWidth(line) === 32));
+		assert.match(plain[1], /^ │ Check that 界\. +│ $/);
+		assert.ok(plain.some(line => line.includes("```py")), "a user fence is native, not a nested assistant card");
+		assert.equal(plain.filter(line => line.includes("╭")).length, 1);
+		assert.ok(first[0].startsWith("\x1b]133;A\x07") && first.at(-1)!.startsWith("\x1b]133;B\x07\x1b]133;C\x07"));
+		assert.equal(input.render(32), first);
+		assert.deepEqual(widths, [26], "a single transform pass at the body width");
+		assert.equal(highlights, 1);
+		for (const width of [40, 16, 32]) {
+			const changed = input.render(width);
+			assert.ok(changed.every(line => visibleWidth(line) === width));
+			assert.ok(stripAnsi(changed[0]).trimStart().startsWith("╭─ > "));
+		}
+		assert.equal(highlights, 1, "resizing reuses native highlighting");
+		input.setOutputPad(0);
+		assert.ok(stripAnsi(input.render(32)[0]).startsWith("╭─ > "));
+		input.setOutputPad(1);
+		assert.deepEqual(input.render(32), first);
+		cards.disable();
+		input.invalidate();
+		assert.deepEqual(input.render(32), stock);
+		assert.ok(cards.enable(style).ok);
+		input.invalidate();
+		assert.deepEqual(input.render(32), first);
+	} finally { cards.dispose(); }
+});
+
+test("tiny, empty, image-bearing and unobserved user messages stay native", () => {
+	initTheme("dark", false);
+	const cards = createCodeCardRenderer({ Markdown, metrics, isActive: () => true });
+	try {
+		assert.ok(cards.enable(style).ok);
+		for (const [text, width] of [
+			["x", 7], ["  ", 48], ["<!-- hidden -->", 48],
+			["before\n\n\x1b]1337;File=inline=1:AAA\x07\n\nafter", 48],
+			["before\n\n\x1b_Ga=T,f=100;AAAA\x1b\\\n\nafter", 48],
+		] as const) {
+			const candidate = new UserMessageComponent(text, theme(), 1, [cards.observe]);
+			assert.deepEqual(candidate.render(width), new UserMessageComponent(text, theme()).render(width));
+		}
+		const unrelated = new UserMessageComponent("plain text ".repeat(7), theme(), 1);
+		const lines = unrelated.render(28);
+		cards.disable();
+		unrelated.invalidate();
+		assert.deepEqual(unrelated.render(28), lines);
+	} finally { cards.dispose(); }
 });
 
 test("compatible Markdown does not require a host version number", () => {

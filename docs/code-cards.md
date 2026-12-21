@@ -5,6 +5,10 @@ watcher, extra package, shortcut or setting is needed. The existing editor
 shortcut is independent. Turning the redesign off restores Pi's normal rendering
 and selection.
 
+- Sent prompts have a single `>` in a rounded accent border. Pi's user
+  background, Markdown and syntax highlighting stay intact. A code fence in
+  your prompt stays inside the same frame, without a second box. In fullscreen
+  you can drag from border to border to copy the visible text without the frame.
 - After streaming ends, completed top-level fences in assistant replies use the
   current palette. The first word of the fence info sets the label and language
   for highlighting. Common aliases expand (`py` → `python`, `ts` → `typescript`).
@@ -66,6 +70,13 @@ Mermaid, without running any transformer twice. Block and token capture is
 scoped to one component during a cache miss. Pi reuses unchanged blocks during
 streaming; only a change of eligibility, such as the final update, invalidates
 their layout.
+
+For sent prompts, `user-card.ts` replaces Pi's two blank padding rows with
+the top and bottom edges. The renderer reserves two columns on each side so
+Pi wraps the body itself. The narrower text may wrap sooner. Only a confirmed
+user message gets the frame. The adapter caches the displayed rows and copy
+offsets together, keyed by component and native render result, without editing
+Pi's returned arrays. Narrow windows and inline image payloads stay unframed.
 
 Pi's token and block caches are weak. The selection handler uses the current
 scroll layout and the row map saved at paint time, not the weak caches or a

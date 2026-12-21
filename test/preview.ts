@@ -20,7 +20,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
-	AssistantMessageComponent, getLanguageFromPath, getSelectListTheme, highlightCode, keyHint, ToolExecutionComponent,
+	AssistantMessageComponent, getLanguageFromPath, getSelectListTheme, highlightCode, keyHint, ToolExecutionComponent, UserMessageComponent,
 	type ExtensionContext, type Theme, type ToolRenderers,
 } from "@earendil-works/pi-coding-agent";
 import {
@@ -422,9 +422,11 @@ function cardScene(s: Session, width: number): Lines {
 	try {
 		const installed = cards.enable(codeCardStyle(s.theme));
 		if (!installed.ok) throw new Error(installed.reason);
+		const prompt = new UserMessageComponent("Show me how to run the report.\nInclude the Python function.", undefined, 1, [cards.observe]);
 		const reply = new AssistantMessageComponent(message as ConstructorParameters<typeof AssistantMessageComponent>[0],
 			false, undefined, "", 1, [cards.observe]);
-		return [...caption(s, width, "5c. assistant code cards"), ...reply.render(width)];
+		return [...caption(s, width, "5c. sent prompt"), ...prompt.render(width),
+			...caption(s, width, "5d. assistant code cards"), ...reply.render(width)];
 	} finally { cards.dispose(); }
 }
 

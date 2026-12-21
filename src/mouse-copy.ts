@@ -54,7 +54,7 @@ function findBox(box: Box, scroll: object): Box | undefined {
 
 /** Resolve by occurrence, not by text: equal-looking messages may wrap at
  * different source boundaries. Scroll coordinates already include scrollTop. */
-function transcriptRows(screen: Screen, snapshots: WeakMap<Component, Snapshot>, bounds: Bounds) {
+function transcriptRows(screen: Screen, snapshot: SnapshotReader, bounds: Bounds) {
 	const box = findBox(screen.currentLayout!.root, bounds.start.scrollView!);
 	const lines = box?.scrollContentLines;
 	const document = box?.children[0];
@@ -66,15 +66,16 @@ function transcriptRows(screen: Screen, snapshots: WeakMap<Component, Snapshot>,
 	// unrelated tool row, must not make adjacent cards fall back to cell copy.
 	const rows: CopyRow[] = new Array(last - first + 1);
 	function visit(node: Component, base: number, height: number): boolean {
-		const map = snapshots.get(node);
-		if (map) {
-			if (map.lines !== node.cachedLines || map.width !== width || map.width !== node.cachedWidth ||
+		const saved = snapshot(node);
+		if (saved) {
+			const { native, view: map } = saved;
+			if (native !== node.cachedLines || map.width !== width || map.width !== node.cachedWidth ||
 				node.text !== node.cachedText || map.lines.length !== height) return false;
 			const low = Math.max(first, base), high = Math.min(last, base + height - 1);
-			// AssistantMessageComponent can add zero-width OSC 133 zones.
+			// Pi adds zero-width OSC 133 zones to both message types.
 			for (let i = low; i <= high; i++) {
-				const current = lines![i], saved = map.lines[i - base];
-				if (current !== saved && current.replace(/^(?:\x1b\]133;[ABC]\x07)+/, "") !== saved) return false;
+				const current = lines![i], painted = map.lines[i - base];
+				if (current !== painted && current.replace(/^(?:\x1b\]133;[ABC]\x07)+/, "") !== painted) return false;
 			}
 			for (let i = low; i <= high; i++) rows[i - first] = map.rows[i - base];
 			return true;
@@ -121,13 +122,13 @@ function draftRows(screen: Screen, bounds: Bounds, metrics: CodeCardMetrics) {
 	return { lines, rows };
 }
 
-function extract(screen: Screen, snapshots: WeakMap<Component, Snapshot>, metrics: CodeCardMetrics, native: string): string | undefined {
+function extract(screen: Screen, snapshot: SnapshotReader, metrics: CodeCardMetrics, native: string): string | undefined {
 	const bounds = screen.getSelectionBounds();
 	if (!bounds || !screen.currentLayout || bounds.start.scrollView !== bounds.end.scrollView ||
 		(!native && bounds.start.scrollView)) return;
 	const first = bounds.start.row, last = bounds.end.row;
 	if (!Number.isInteger(first) || !Number.isInteger(last) || first < 0 || last < first || last - first > native.length) return;
-	const mapped = bounds.start.scrollView ? transcriptRows(screen, snapshots, bounds) : draftRows(screen, bounds, metrics);
+	const mapped = bounds.start.scrollView ? transcriptRows(screen, snapshot, bounds) : draftRows(screen, bounds, metrics);
 	if (!mapped) return;
 	const { lines, rows } = mapped;
 	// Validate our coordinate interpretation against what Pi actually selected.
@@ -163,11 +164,11 @@ function extract(screen: Screen, snapshots: WeakMap<Component, Snapshot>, metric
 	return bounds.start.scrollView && text === "" ? undefined : text;
 }
 
-export function createMouseCopy(metrics: CodeCardMetrics, current: () => unknown) {
-	let snapshots = new WeakMap<Component, Snapshot>();
+type SnapshotReader = (component: object) => { native: readonly string[]; view: Snapshot } | undefined;
+
+export function createMouseCopy(metrics: CodeCardMetrics, current: () => unknown, snapshot: SnapshotReader) {
 	const hook = methodHook<Screen, [], string | undefined>();
 	return {
-		remember(component: Component, snapshot: Snapshot) { snapshots.set(component, snapshot); },
 		enable(ctor: unknown, tui: unknown): boolean {
 			if (typeof ctor !== "function") return false;
 			const proto = ctor.prototype as Screen;
@@ -183,15 +184,12 @@ export function createMouseCopy(metrics: CodeCardMetrics, current: () => unknown
 				try {
 					// The host supplies a stable proxy even when renderers switch.
 					if (this.currentLayout && this.currentLayout === (current() as Screen | undefined)?.currentLayout) {
-						return extract(this, snapshots, metrics, original ?? "") ?? original;
+						return extract(this, snapshot, metrics, original ?? "") ?? original;
 					}
 				} catch { /* Unknown host/layout: preserve Pi's own selection. */ }
 				return original;
 			});
 		},
-		disable() {
-			snapshots = new WeakMap();
-			hook.disable();
-		},
+		disable: hook.disable,
 	};
 }

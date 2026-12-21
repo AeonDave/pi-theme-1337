@@ -19,6 +19,8 @@ export type CodeCardStyle = {
 	label(text: string): string;
 };
 
+export type TranscriptStyle = CodeCardStyle & { userBorder(text: string): string };
+
 export type CodeCardInput = CodeCardStyle & {
 	body: string;
 	/** Called once, only after the body, language and viewport pass preflight. */
@@ -43,7 +45,7 @@ export type CodeCardRendererDependencies = {
 export type CodeCardRenderer = {
 	/** Identity transformer: it observes context but MUST return text unchanged. */
 	observe(text: string, context: { messageType: string; isStreaming: boolean }): string;
-	enable(style: CodeCardStyle): { ok: boolean; reason?: string };
+	enable(style: TranscriptStyle): { ok: boolean; reason?: string };
 	disable(): void;
 	dispose(): void;
 };
