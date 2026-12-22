@@ -19,7 +19,7 @@ import {
 	type BackgroundWork,
 } from "./format.ts";
 import { foundNothing } from "./shell-command.ts";
-import { countLines, pathLabel, view, type ViewRow } from "./tool-view.ts";
+import { countLines, isWindowsPath, pathLabel, view, type ViewRow } from "./tool-view.ts";
 
 export const RUN_SUMMARY_TYPE = "pi1337-run-summary";
 export const RUN_SUMMARY_VERSION = 1;
@@ -126,7 +126,7 @@ export function patchLineCounts(patch: unknown): { added: number; removed: numbe
 /** Same-file detection: tool rows print `src/a.ts` for both `./src/a.ts` and `/work/src/a.ts`. */
 function fileKey(label: string, cwd: string): string {
 	const key = label.replace(/^(?:\.\/)+/, "");
-	return /^[a-z]:[\\/]/i.test(cwd) || cwd.startsWith("\\\\") || cwd.startsWith("//") ? key.toLowerCase() : key;
+	return isWindowsPath(cwd) ? key.toLowerCase() : key;
 }
 
 interface PendingCall {

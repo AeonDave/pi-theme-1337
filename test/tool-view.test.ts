@@ -64,7 +64,7 @@ test("narrow file headings preserve the action, filename and read range after hi
 	assert.match(plain(read, 34), /^ ● Read ….*\/表示\.ts:110-131$/);
 	assert.equal(plain(read, 100), " ● Read projects/shared components/navigation/表示.ts:110-131 · 2.0s (ctrl+o expand)");
 	for (const [tool, verb] of [["edit", "Update"], ["write", "Write"], ["ls", "List"]] as const) {
-		const row = call(tool, { path });
+		const row = call(tool, { path }, { cwd: "C:\\work" });
 		const title = plain(row, 32);
 		assert.ok(title.startsWith(` ● ${verb} …`) && title.endsWith("/表示.ts"), title);
 		for (let width = 1; width <= 64; width++) assert.ok(visibleWidth(plain(row, width)) <= width);
@@ -982,12 +982,24 @@ test("a multi-line command shows its first line and says more follows", () => {
 	assert.match(expanded, /set -e …\n.*set -e\n.*npm test/, "the expanded row still prints the whole command");
 });
 
+test("the working directory spelled with a trailing slash still has a name", () => {
+	assert.equal(plain(call("ls", { path: "/work/" }, { cwd: "/work" })), " ● List . (ctrl+o expand)");
+});
+
 test("a leading cd gives way to the command it prepares, and names the folder when it is another one", () => {
 	const title = (command: string, patch: Partial<Context> = {}) => plain(call("bash", { command }, { cwd: "D:\\Sources\\app", ...patch }));
 	assert.equal(title("cd D:/Sources/app && npm test"), " ● $ npm test (ctrl+o expand)", "Pi already starts there");
 	assert.equal(title("cd D:/Sources/app/packages/web && npm test"), " ● $ npm test · in packages/web (ctrl+o expand)");
 	assert.equal(title("cd ../other && npm test"), " ● $ npm test · in ../other (ctrl+o expand)");
-	assert.equal(title("cd web\nnpm test\nnpm run lint"), " ● $ npm test … · in web (ctrl+o expand)");
+	assert.equal(title("cd web\nnpm test"), " ● $ cd web … (ctrl+o expand)", "npm test runs even when that cd fails");
+	assert.equal(title("cd web && make; pwd"), " ● $ cd web && make; pwd (ctrl+o expand)", "so does pwd here");
+	assert.equal(title("cd #note; echo hello"), " ● $ cd #note; echo hello (ctrl+o expand)");
+	for (const here of ["D:/Sources/app/", "D:/Sources/app//", "D:/Sources//app", ".", "./"]) assert.equal(title(`cd ${here} && npm test`), " ● $ npm test (ctrl+o expand)", here);
+	assert.equal(title("cd D:/Sources/app//web// && ls"), " ● $ ls · in web (ctrl+o expand)");
+	assert.equal(title("cd D:/ && ls"), " ● $ ls · in D:/ (ctrl+o expand)");
+	assert.equal(title("cd //server/share && ls"), " ● $ ls · in //server/share (ctrl+o expand)");
+	assert.equal(title("cd my\\ repo/ && npm test"), " ● $ npm test · in my repo (ctrl+o expand)");
+	assert.equal(title("cd / && ls"), " ● $ ls · in / (ctrl+o expand)");
 	assert.equal(title("cd web"), " ● $ cd web (ctrl+o expand)", "a bare cd is the command");
 	assert.equal(title("cd \"\x1b[2Jw\u202eeb\" && ls"), " ● $ ls · in web (ctrl+o expand)", "the folder is sanitized like any label");
 	assert.equal(title("cd web && npm test", { isPartial: true, durationMs: undefined }), " ● $ npm test · in web");

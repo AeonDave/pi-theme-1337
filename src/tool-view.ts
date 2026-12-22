@@ -59,14 +59,18 @@ const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 // make a one-row header scan megabytes of otherwise invisible payload.
 const label = (value: unknown): string => sanitizeInlineText(textOf(value).slice(0, PREVIEW_CHARS));
 
-/** A tool's path argument as its row prints it: sanitized, forward slashes, relative to `cwd` when inside it. */
+/** Whether paths under `cwd` follow Windows rules: any case, and `\` separates. In POSIX it is part of a name. */
+export const isWindowsPath = (cwd: string): boolean => /^(?:[a-z]:[\\/]|\\\\|\/\/)/i.test(cwd);
+
+/** A tool's path argument as its row prints it: sanitized, forward slashes on Windows, relative to `cwd` when inside it. */
 export function pathLabel(value: unknown, cwd: string): string {
-	const path = label(value).replaceAll("\\", "/");
-	const root = label(cwd).replaceAll("\\", "/").replace(/\/+$/, "");
-	const windows = /^[a-z]:\//i.test(root) || root.startsWith("//");
+	const windows = isWindowsPath(cwd);
+	const slashes = (s: string) => windows ? s.replaceAll("\\", "/") : s;
+	const path = slashes(label(value));
+	const root = slashes(label(cwd)).replace(/\/+$/, "");
 	const compare = (s: string) => windows ? s.toLowerCase() : s;
 	if (path && root && compare(path) === compare(root)) return ".";
-	if (root && compare(path).startsWith(`${compare(root)}/`)) return path.slice(root.length + 1);
+	if (root && compare(path).startsWith(`${compare(root)}/`)) return path.slice(root.length + 1) || ".";
 	return path || ".";
 }
 
@@ -106,7 +110,8 @@ function heading(name: string, args: Record<string, unknown>, cwd: string): Pick
 	const prefix = `● ${verb} `;
 	if (name === "bash") {
 		const command = textOf(args.command);
-		return { text: prefix + commandTitle(splitCd(command)?.rest ?? command) };
+		const cd = splitCd(command);
+		return { text: prefix + commandTitle(cd?.sure ? cd.rest : command) };
 	}
 	const path = pathLabel(args.path, cwd);
 	if (name === "grep" || name === "find") return { text: `${prefix}“${label(args.pattern)}” in ${path}` };
@@ -118,8 +123,8 @@ function heading(name: string, args: Record<string, unknown>, cwd: string): Pick
 
 /** Where a command's leading `cd` takes it; "" when that is where Pi runs it anyway. */
 function commandFolder(command: string, cwd: string): string {
-	const dir = splitCd(command)?.dir;
-	const shown = dir ? pathLabel(dir, cwd) : ".";
+	const cd = splitCd(command);
+	const shown = cd?.sure ? pathLabel(cd.dir.replace(/(?!^)\/{2,}/g, "/"), cwd).replace(/(?<=[^:/])\/$/, "") : ".";
 	return shown === "." ? "" : ` · in ${shown}`;
 }
 

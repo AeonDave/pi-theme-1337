@@ -4,6 +4,7 @@
 
 - Show `no matches` when a single `rg` or `grep` shell command finds nothing, instead of a red failure. The run summary no longer counts it as failed. Real search errors stay red.
 - Start shell rows at the command: `cd web && npm test` reads `npm test · in web`. Expand the row for the full command.
+- Keep a backslash in Linux and macOS file names. `src\a.ts` and `src/a.ts` count as two files in the run summary.
 - Copy nested lists, lists with blank lines between items and quotations without display wraps, also while a reply is still streaming.
 - Draw code cards and sent prompts with less work: opening or resizing a long session costs about as much as in stock Pi, and finishing a reply no longer highlights `py`, `ts` and other short language names twice. Copy data is built when you copy, not stored for every message.
 

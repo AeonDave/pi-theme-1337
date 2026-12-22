@@ -170,6 +170,9 @@ export function cardCopyRows(layout: CodeCardLayout, original: string): CopyRow[
 	return rows;
 }
 
+/** Zero-width mark the off-screen layout puts after each quote border it draws. */
+export const RAIL_END = "\x1b_1337:rail\x07";
+
 /** Align Pi's wrapped rows with the same block laid out without a width limit.
  * Both show the same markers and visible text, not Markdown delimiters. A wrap
  * only drops spaces and repeats the block's prefix: indentation, quote rails. */
@@ -186,12 +189,11 @@ export function proseCopyRows(logical: readonly string[], painted: readonly stri
 			let left = padding;
 			if (rows.length > first) {
 				while (text[cursor] === " ") cursor++;
-				// A literal rail belongs to the text. Take one for decoration only
-				// when the text does not continue with it. An empty, style-only
-				// row can precede a long word and consumes nothing.
-				for (left = indentOf(plain, 0); !text.startsWith(plain.slice(left), cursor); left = indentOf(plain, left + 1)) {
-					if (plain[left] !== "│") return;
-				}
+				// Only marked rails are decoration; any other belongs to the text.
+				// An empty, style-only row can precede a long word and consumes nothing.
+				const mark = painted[rows.length].lastIndexOf(RAIL_END);
+				left = indentOf(plain, mark < 0 ? 0 : metrics.stripAnsi(painted[rows.length].slice(0, mark)).length);
+				if (!text.startsWith(plain.slice(left), cursor)) return;
 			} else if (!text.startsWith(plain.slice(padding)) || plain.slice(0, padding).trim()) return;
 			const start = cursor;
 			cursor += Math.max(0, plain.length - left);

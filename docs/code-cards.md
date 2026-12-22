@@ -81,7 +81,8 @@ payloads stay unframed.
 
 No copy data is kept for messages on screen. When a gesture copies text, each
 selected message is laid out once more in a separate component at the same
-width, and every block is aligned with its own unwrapped text. The result must
+width, and every block is aligned with its own unwrapped text, except blocks
+with a table. The result must come from the same transformed Markdown and
 match the painted rows. A message that does not match copies Pi's own text,
 without affecting the others in the selection. This
 runs the transformers once more, as every resize does. The handler slices

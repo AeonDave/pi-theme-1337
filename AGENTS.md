@@ -568,11 +568,15 @@ box **and** the fixed prompt gutter shift it correctly — no cursor math needed
   ` …` when more follow. A leading `cd dir` (`&&`, `;` or a newline) is split off
   by `splitCd`, the one rule the status row's label uses too: the title starts at
   the command and ` · in dir` follows as the last meta rung to yield, left out
-  when Pi already runs there. One plain `rg`/`grep` that printed nothing and
-  exited 1 (`foundNothing`, pinned against Pi's real bash result) is an answer:
+  when Pi already runs there. The row does this only when `sure`: `&&`, and only
+  `&&` and pipes after it. After `;`, a newline or `||` a later step runs even if
+  the `cd` failed, so that row keeps the command as written. One plain
+  `rg`/`grep` that printed nothing and exited 1 (`foundNothing`, pinned against Pi's real bash result) is an answer:
   success dot, `· no matches`, no result rows, and not a failure in the run
-  summary. A pipe, list, substitution, output or other exit code keeps the error
-  row, and expanding always prints the command and result as they were. This is
+  summary. A pipe, list, comment, substitution, inverted or capped match (`-v`,
+  `-L`, `-m`), long option that is not listed (`grep` takes abbreviations), word
+  the shell could expand into an option, output or other exit code keeps the
+  error row, and expanding always prints the command and result as they were. This is
   display only: `isError` and what the model sees do not change. No other
   command gets an interpretation of its own. A folded tally names its files by basename when the
   whole row fits (`Read width.ts, frame.ts · searched 2 patterns`) and counts

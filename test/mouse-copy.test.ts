@@ -435,6 +435,43 @@ test("Markdown inside another extension's padded box does not cost a card its cl
 	await fixture.drag(point(lines, "start"), point(lines, "tool output", "end"), "start\nend\n tool output");
 }));
 
+test("literal rails inside a quotation are never taken for its border", () => withTheme(async fixture => {
+	await fixture.activate();
+	fixture.resize(36);
+	const text = "a".repeat(32) + " " + "│ ".repeat(17) + "x";
+	const lines = fixture.replace("> " + text);
+	const last = point(lines, "│ │ x", "end");
+	await fixture.drag({ ...last, x: 0 }, last, "│ x");
+	await fixture.drag(point(lines, "aaaa"), last, text);
+}));
+
+test("a transformer that changes its answer cannot change what is copied", async () => {
+	let calls = 0;
+	await withTheme(async fixture => {
+		await fixture.activate();
+		fixture.resize(16);
+		calls = 0;
+		const lines = fixture.replace("x");
+		// Another run would paint the same rows with a line break the screen never had.
+		await fixture.drag(point(lines, "abcdefghij"), point(lines, "K"), "abcdefghij │\n │ K");
+	}, { before: text => text === "x" ? "```txt\nabcdefghij" + (calls++ ? "\n" : "") + "K\n```" : text });
+});
+
+test("copying beside a huge table does not lay the table out unwrapped", () => withTheme(async fixture => {
+	await fixture.activate();
+	const table = "| a | b |\n|---|---|\n| " + "x".repeat(20_000) + " | y |\n" + "| s | t |\n".repeat(2_000);
+	for (const block of [table, "> " + table.trim().replaceAll("\n", "\n> ")]) {
+		fixture.replace(block + "\n\nOutro here.");
+		const lines = fixture.screen();
+		let widest = 0;
+		const repeat = String.prototype.repeat;
+		String.prototype.repeat = function (count) { widest = Math.max(widest, count); return repeat.call(this, count); };
+		try { await fixture.drag(point(lines, "Outro"), point(lines, "here.", "end"), "Outro here."); }
+		finally { String.prototype.repeat = repeat; }
+		assert.ok(widest < 1_000, `padded a cell by ${widest} columns`);
+	}
+}));
+
 test("the copy map is built for a gesture, never for a paint", () => withTheme(async fixture => {
 	const runs = fixture.transforms;
 	await fixture.activate();

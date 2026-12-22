@@ -95,7 +95,7 @@ Third-party renderers keep their content. A non-built-in tool that defines both 
 
 A `bash` row that is still running shows the timeout the model chose, as stock Pi does: ` (timeout 30s)` after the title, one dim rung that is the first to yield and is gone with the final result. Only a finite, positive number of seconds within the host shell's ceiling is shown, spelled by the renderer; any other value prints nothing.
 
-A `bash` title starts at the command, not at a leading `cd`: `cd web && npm test` reads `$ npm test · in web`, without the folder when Pi already runs there. A single plain `rg` or `grep` that prints nothing and exits 1 reads `no matches` instead of a failure, in the row and in the run summary. Pipes, lists, output and other exit codes stay errors. Expanding a row shows the command and result as they were, and the model's view does not change.
+A `bash` title starts at the command, not at a leading `cd`: `cd web && npm test` reads `$ npm test · in web`, without the folder when Pi already runs there. If a later step could run after a failed `cd` (`;`, a new line, `||`), the title stays as written. A single plain `rg` or `grep` that prints nothing and exits 1 reads `no matches` instead of a failure, in the row and in the run summary. Pipes, lists, comments, inverted or capped matches, unlisted long options, output and other exit codes stay errors. Expanding a row shows the command and result as they were, and the model's view does not change.
 
 Edit previews use only recorded result diffs; write previews show submitted content.
 `diff-spans.ts` compares words and punctuation with a longest common subsequence,

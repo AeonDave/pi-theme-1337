@@ -111,6 +111,21 @@ test("a shell search that found nothing is a command, not a failure, as its row 
 	assert.deepEqual([data.commands, data.commandsFailed, data.tools, data.toolsFailed], [5, 4, 5, 4]);
 });
 
+test("a backslash in a POSIX file name keeps it apart from its neighbour", () => {
+	const files = (...paths: string[]) => {
+		const c = createRunCollector();
+		c.start(0);
+		for (const [i, path] of paths.entries()) {
+			c.toolStart(`${i}`, "write", { path, content: "x" }, CWD);
+			c.toolEnd(`${i}`, "write", {}, false, false);
+		}
+		return c.finish(1, false, 0)!.wrote;
+	};
+	assert.equal(files("src/a.ts", "src\\a.ts", "src/\\a.ts"), 3);
+	assert.equal(files("C:/a.ts", "C:\\a.ts"), 2, "not a drive here");
+	assert.equal(files("C:\\a.ts", "./C:\\a.ts"), 1, "one file, spelled twice");
+});
+
 test("a path both written and edited counts once, as written, in first-touched order", () => {
 	const c = createRunCollector();
 	c.start(0);

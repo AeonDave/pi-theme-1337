@@ -3,13 +3,13 @@ import type { CodeCardLayout, CodeCardMetrics, CodeCardRenderer, CodeCardRendere
 import { buildCodeCard } from "./code-cards.ts";
 import { methodHook } from "./code-card-hook.ts";
 import { createMouseCopy } from "./mouse-copy.ts";
-import { cardCopyRows, copyInterval, proseCopyRows, tabbedSource, type CopyRow, type SelectionSnapshot } from "./selection-rows.ts";
+import { cardCopyRows, copyInterval, proseCopyRows, RAIL_END, tabbedSource, type CopyRow, type SelectionSnapshot } from "./selection-rows.ts";
 import { frameUserMessage, USER_INSET } from "./user-card.ts";
 import { isImageProtocolLine } from "./width.ts";
 
 // The private contract tested by probeMarkdown. Only render is wrapped on the
 // prototype; renderBlock is shadowed on one instance, for one cold render.
-type Token = { type: string; raw: string; text?: string; lang?: string };
+type Token = { type: string; raw: string; text?: string; lang?: string; tokens?: Token[]; items?: Token[] };
 type Lines = readonly string[];
 type Block = { lines: Lines; width: number; nextTokenType?: string; highlightedCode: Map<string, Lines> };
 type HostMarkdown = {
@@ -24,8 +24,11 @@ type HostMarkdown = {
 type Host = { native: HostMarkdown["render"]; style: TranscriptStyle };
 /** What an off-screen render leaves for the copy map: every block, in order. */
 type Trace = { source: string; inset: number; blocks: { token: Token; lines: Lines; layout?: CodeCardLayout; logical: Lines }[] };
-/** No block wraps at this width, and Pi pads only in renderBlock, never in renderToken. */
+/** No block wraps at this width, and Pi pads only in renderBlock and in tables. */
 const UNWRAPPED = 1e9;
+/** Tables pad every cell to the widest one, so they are never laid out unwrapped. */
+const hasTable = (token: Token): boolean => token.type === "table" ||
+	[token.tokens, token.items].some(children => Array.isArray(children) && children.some(hasTable));
 
 function completeFence(raw: string): boolean {
 	const opening = /^ {0,3}(`{3,}|~{3,})[^\n]*\n/.exec(raw);
@@ -63,6 +66,8 @@ export function createCodeCardRenderer(deps: CodeCardRendererDependencies): Code
 	let observing: { surface?: "assistant" | "user"; final?: boolean } | undefined;
 	/** Components whose cached fences are cards, not Pi's own. */
 	let carded = new WeakSet<HostMarkdown>();
+	/** What a transformer made of a painted text, kept only when it changed it. */
+	let sources = new WeakMap<HostMarkdown, string>();
 	const active = () => { try { return !!host && deps.isActive(); } catch { return false; } };
 	const copy = createMouseCopy(metrics, () => active() ? deps.currentTui?.() : undefined, node => host && copyMap(node, host));
 	const hook = methodHook<HostMarkdown, [number], Lines>();
@@ -91,7 +96,7 @@ export function createCodeCardRenderer(deps: CodeCardRendererDependencies): Code
 			} else nativeBlock.call(this, block, token, next, w - columns, inner - columns);
 			// Pi keys reuse by the outer width. A trace must see every block, repeats too.
 			block.width = trace ? -1 : w;
-			trace?.blocks.push({ token, lines: block.lines, layout: card?.layout, logical: card ? [] : this.renderToken(token, UNWRAPPED, next) });
+			trace?.blocks.push({ token, lines: block.lines, layout: card?.layout, logical: card || hasTable(token) ? [] : this.renderToken(token, UNWRAPPED, next) });
 		};
 		// The observer may be anywhere in Pi's chain. Intercept the chain's
 		// return value once, so later transformers and Mermaid are honored too.
@@ -116,6 +121,8 @@ export function createCodeCardRenderer(deps: CodeCardRendererDependencies): Code
 					if (cards) carded.add(md); else carded.delete(md);
 				}
 				if (trace) trace.source = source;
+				else if (source === text) sources.delete(md);
+				else sources.set(md, source);
 				if (cards || columns || trace) md.renderBlock = blockHook;
 				return source;
 			},
@@ -136,7 +143,8 @@ export function createCodeCardRenderer(deps: CodeCardRendererDependencies): Code
 
 	/** Lay a selected message out once more, off screen, and align each block with
 	 * its own unwrapped text. Pi runs transformers again on every resize, so one
-	 * more pass is part of their contract; a different result means no map. */
+	 * more pass is part of their contract. A different result means no map, even
+	 * when it paints the same rows: those rows may hide a tab or a line break. */
 	function copyMap(node: object, host: Host): SelectionSnapshot | undefined {
 		const ctor = deps.Markdown as typeof Markdown;
 		if (!(node instanceof ctor)) return;
@@ -144,10 +152,12 @@ export function createCodeCardRenderer(deps: CodeCardRendererDependencies): Code
 		const { cachedLines: lines, cachedWidth: width, paddingX, paddingY } = md;
 		if (!lines || width === undefined || md.cachedText !== md.text) return;
 		// Same theme, colors included: they count toward a card's size budget.
-		const twin = new ctor(md.text, paddingX, paddingY, md.theme, md.defaultTextStyle, md.options) as unknown as HostMarkdown;
+		// Only the quote border is marked, to tell it from a rail in the text.
+		const theme: MarkdownTheme = Object.create(md.theme, { quoteBorder: { value: (rail: string) => md.theme.quoteBorder(rail) + RAIL_END } });
+		const twin = new ctor(md.text, paddingX, paddingY, theme, md.defaultTextStyle, md.options) as unknown as HostMarkdown;
 		const trace: Trace = { source: "", inset: 0, blocks: [] };
 		const again = render(twin, width, host, trace);
-		if (again.length !== lines.length || again.some((line, i) => line !== lines[i] && metrics.stripAnsi(line) !== metrics.stripAnsi(lines[i]))) return;
+		if (trace.source !== (sources.get(md) ?? md.text) || again.length !== lines.length || again.some((line, i) => line !== lines[i] && metrics.stripAnsi(line) !== metrics.stripAnsi(lines[i]))) return;
 		const { inset, blocks } = trace;
 		const edge: CopyRow[] = Array(paddingY).fill(inset ? "frame" : undefined);
 		const rows = [...edge];
@@ -212,6 +222,7 @@ export function createCodeCardRenderer(deps: CodeCardRendererDependencies): Code
 	function disable() {
 		host = undefined;
 		carded = new WeakSet();
+		sources = new WeakMap();
 		copy.disable();
 		hook.disable();
 	}
