@@ -54,11 +54,12 @@ test("a tally counts what the calls were about, not how many calls ran", () => {
 
 test("one file is one file however its path is spelled", () => {
 	const cwd = "/work/repo";
-	const spellings = ["a.ts", "./a.ts", "@a.ts", "src/../a.ts", "/work/repo/a.ts", ".\\a.ts", "/work/repo/./a.ts"];
+	const spellings = ["a.ts", "./a.ts", "src/../a.ts", "/work/repo/a.ts", ".\\a.ts", "/work/repo/./a.ts"];
 	const keys = new Set(spellings.map(path => tallySubject("read", { path }, cwd)));
 	assert.deepEqual([...keys], ["work/repo/a.ts"], "every spelling Pi's file tools resolve to one target gives one key");
 	assert.equal(tallySentence(spellings.map(path => ({ name: "read", subject: tallySubject("read", { path }, cwd) }))), "Read 1 file");
 	assert.notEqual(tallySubject("read", { path: "a.ts" }, cwd), tallySubject("read", { path: "b/a.ts" }, cwd));
+	assert.notEqual(tallySubject("read", { path: "a.ts" }, cwd), tallySubject("read", { path: "@a.ts" }, cwd), "Pi takes a leading @ as part of the name");
 	assert.equal(tallySubject("read", { path: "D:\\Work\\Repo\\A.ts" }, "d:/work/repo"), tallySubject("read", { path: "a.ts" }, "D:\\work\\repo"),
 		"Windows spells one file with either case and either slash");
 	assert.notEqual(tallySubject("read", { path: "/work/A.ts" }, cwd), tallySubject("read", { path: "/work/a.ts" }, cwd), "POSIX paths stay case-sensitive");
@@ -85,12 +86,13 @@ test("the detailed tally names distinct files in first-appearance order and keep
 });
 
 test("the detailed tally lists one file once however it is spelled, by its first spelling", () => {
-	const spellings = ["src/A.ts", "./src/A.ts", "@src/A.ts", "lib/../src/A.ts", "/work/repo/src/A.ts", ".\\src\\A.ts"];
+	const spellings = ["src/A.ts", "./src/A.ts", "lib/../src/A.ts", "/work/repo/src/A.ts", ".\\src\\A.ts"];
 	assert.equal(tallyDetails(spellings.map(path => named("read", { path }))), "Read A.ts");
 	assert.equal(tallyDetails(["D:\\Repo\\Src\\Width.ts", "d:/repo/src/width.ts"].map(path => named("read", { path }, "D:/Repo"))), "Read Width.ts",
 		"Windows keys are case-folded; the name keeps the model's spelling");
 	assert.equal(tallyName("ls", {}, "D:\\Work\\Pi-1337"), "Pi-1337", "ls without a path lists the working directory, by its own name");
 	assert.equal(tallyName("ls", { path: "src/" }, "/w"), "src");
+	assert.equal(tallyDetails(["a.ts", "@a.ts", "b.ts"].map(path => named("read", { path }))), "Read a.ts, @a.ts, b.ts");
 	assert.equal(tallyName("read", { path: "src/a.ts" }, ""), "a.ts");
 	assert.equal(tallyName("ls", {}, ""), "", "a directory with no known name has none");
 	assert.equal(tallyName("grep", { pattern: "x", path: "src" }), "", "pattern clauses are counted, never named");

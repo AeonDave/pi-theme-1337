@@ -343,7 +343,7 @@ class FramedEditor extends CustomEditor {
 	}
 
 	/**
-	 * Pi 1.10 flattens the editor into one dock leaf. Reserve the complete frame
+	 * Pi flattens the editor into one dock leaf. Reserve the complete frame
 	 * (including any menu) and the transcript's one-row minimum BEFORE Pi can
 	 * shrink that leaf. InteractiveMode mounts the same public containers, in
 	 * this order, in TUI.children and createChatViewport. Only measure dock

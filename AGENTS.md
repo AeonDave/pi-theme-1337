@@ -541,9 +541,10 @@ box **and** the fixed prompt gutter shift it correctly — no cursor math needed
   wrapping and highlighting. The adapter must cost what a host row costs: each
   row keeps one shell (Box or Container) per slot across frames and rebuilds it
   only when the lane, shell kind or child components change, so pi-tui's own
-  Box cache keeps hitting — never call `addChild`/`clear`/`setPaddingX` on an
-  unchanged frame. The shell still renders every frame, because a child may
-  change its lines without telling anyone; only the clip is memoized, reused
+  Box cache keeps hitting — never call `addChild`/`clear`/`setPaddingX`/`setBgFn`
+  on an unchanged frame. Box does not notice a new background by itself: call
+  `setBgFn` when the row's state or theme changes. The shell still renders every
+  frame, because a child may change its lines without telling anyone; only the clip is memoized, reused
   when the width matches and every line is `===` last frame's. `invalidate()`
   drops both shells and both memos. Before this, 500 rows cost 25× the host's
   frame with the theme on and far more with it toggled off.

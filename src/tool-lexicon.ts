@@ -78,8 +78,8 @@ const SUBJECT_LIMIT = 512;
 
 /**
  * A path as a comparison key: the spellings Pi's file tools treat as one target
- * — `a.ts`, `./a.ts`, `@a.ts`, `src/../a.ts`, the absolute path under `cwd`,
- * either slash — give one key.
+ * — `a.ts`, `./a.ts`, `src/../a.ts`, the absolute path under `cwd`, either
+ * slash — give one key. A leading `@` is part of the name, as it is for Pi.
  * Drive-letter paths compare case-insensitively, as their filesystem does.
  * (`~` is left alone: expanding it needs the environment.)
  */
@@ -90,7 +90,7 @@ function pathKey(path: string, cwd: string): string {
 
 /** The resolved segments of `path` under `cwd`, spelled as given (no case folding). */
 function pathSegments(path: string, cwd: string): string[] {
-	const unified = path.replaceAll("\\", "/").replace(/^@/, "");
+	const unified = path.replaceAll("\\", "/");
 	const absolute = unified.startsWith("/") || /^[a-z]:\//i.test(unified);
 	const segments: string[] = [];
 	for (const segment of `${absolute ? "" : `${cwd.replaceAll("\\", "/")}/`}${unified}`.split("/")) {

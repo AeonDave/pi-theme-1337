@@ -848,7 +848,7 @@ test("a 10,000-line expanded row is clipped once, not on every repeat frame", ()
 	} finally { useTerminalMetrics(); }
 });
 
-test("an unchanged native row reuses its Box in both slots: repeat frames paint only the background sample", () => {
+test("an unchanged native row reuses its Box in both slots: repeat frames paint nothing", () => {
 	const paints = { count: 0 };
 	const output = new Text(Array.from({ length: 20 }, (_, n) => `out ${n}`).join("\n"), 0, 0);
 	const { renderers, context, component } = directRow(fixed(new Text("call", 0, 0), output), taggedTheme("T", paints));
@@ -861,7 +861,7 @@ test("an unchanged native row reuses its Box in both slots: repeat frames paint 
 			assert.ok(first.length > 20);
 			paints.count = 0; counts.calls = 0;
 			for (let frame = 0; frame < 3; frame++) assert.deepEqual(slot.render(60), first);
-			assert.equal(paints.count, 3, "one bgFn sample per frame and no repainted line");
+			assert.equal(paints.count, 0, "no repainted line");
 			assert.equal(counts.calls, 0, "and no re-clip");
 		}
 	} finally { useTerminalMetrics(); }

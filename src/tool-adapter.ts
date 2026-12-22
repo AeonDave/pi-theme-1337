@@ -1,4 +1,4 @@
-import type { ToolRenderers } from "@earendil-works/pi-coding-agent";
+import type { ThemeBg, ToolRenderers } from "@earendil-works/pi-coding-agent";
 import type { Box, Component, Container, Text } from "@earendil-works/pi-tui";
 import { sanitizeArtLine, sanitizeInlineText } from "./format.ts";
 import type { GroupControl, GroupDecision } from "./tool-groups.ts";
@@ -50,6 +50,8 @@ type Slot = {
 	lane?: Lane;
 	children?: Component[];
 	pad?: number;
+	theme?: Theme;
+	background?: ThemeBg;
 	clip?: { width: number; input: readonly string[]; output: readonly string[] };
 	flat?: FlatMemo;
 };
@@ -235,12 +237,6 @@ function createAdapter(
 				slot.flat = undefined;
 			}
 		};
-		// Read at paint time: Box samples its bgFn, so a state or theme change
-		// repaints without a new shell (and a same-colored change stays cached).
-		const background = (text: string) => {
-			const ctx = row.context;
-			return row.theme.bg(ctx.isPartial ? "toolPendingBg" : ctx.isError ? "toolErrorBg" : "toolSuccessBg", text);
-		};
 		// Rebuilt only for another lane, shell kind or child; addChild/setPaddingX
 		// would drop Box's cache, so neither runs on an unchanged frame.
 		// The children are compared in place: nothing is allocated on an unchanged frame.
@@ -250,14 +246,23 @@ function createAdapter(
 			if (!slot.shell || slot.lane !== lane || (slot.shell instanceof Box) === self ||
 				!kept || kept.length !== (second ? 2 : 1) || kept[0] !== first || kept[1] !== second) {
 				const children = second ? [first, second] : [first];
-				slot.shell = self ? new Container() : new Box(0, 1, background);
+				slot.shell = self ? new Container() : new Box(0, 1);
 				for (const child of children) slot.shell.addChild(child);
 				slot.lane = lane;
 				slot.children = children;
 				slot.pad = 0;
+				slot.theme = undefined;
 				slot.clip = undefined;
 			}
 			if (slot.shell instanceof Box) {
+				// Box keeps the lines it painted, so a new state or theme has to set the background again.
+				const ctx = row.context;
+				const background = ctx.isPartial ? "toolPendingBg" : ctx.isError ? "toolErrorBg" : "toolSuccessBg";
+				if (slot.theme !== row.theme || slot.background !== background) {
+					const theme = slot.theme = row.theme;
+					slot.background = background;
+					slot.shell.setBgFn(text => theme.bg(background, text));
+				}
 				// At impossibly narrow widths sacrifice padding, never the terminal's row boundary.
 				const pad = Math.min(Math.max(0, Math.floor(row.context.outputPad)), Math.floor((width - 1) / 2));
 				if (slot.pad !== pad) slot.shell.setPaddingX(slot.pad = pad);

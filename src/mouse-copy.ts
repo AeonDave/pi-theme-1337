@@ -4,10 +4,15 @@ import { copyInterval, DRAFT_SELECTION, type CopyRow, type SelectionSnapshot as 
 
 // Private fullscreen layout, checked against each live selection. Pi owns
 // the mouse gestures and clipboard. This adapter can only filter their text.
+// Pi keeps a plain nested container as its own layout instead of joining its lines.
+type ChildLines = {
+	children: readonly Component[]; height: number;
+	entries: readonly ({ kind: "lines"; lines: readonly string[] } | { kind: "nested"; childLines: ChildLines })[];
+};
 type Component = {
 	[DRAFT_SELECTION]?(): Snapshot | undefined;
 	children?: readonly Component[];
-	childLines?: { children: readonly Component[]; parts: readonly (readonly string[])[]; lines: readonly string[] };
+	childLines?: ChildLines;
 	cachedLines?: readonly string[];
 	cachedWidth?: number;
 	cachedText?: string;
@@ -65,7 +70,7 @@ function transcriptRows(screen: Screen, snapshot: SnapshotReader, bounds: Bounds
 	// Compose just the selected range. A spacer between replies, or an
 	// unrelated tool row, must not make adjacent cards fall back to cell copy.
 	const rows: CopyRow[] = new Array(last - first + 1);
-	function visit(node: Component, base: number, height: number): boolean {
+	function visit(node: Component, base: number, height: number, layout = node.childLines): boolean {
 		const saved = snapshot(node);
 		if (saved) {
 			const { native, view: map } = saved;
@@ -80,15 +85,16 @@ function transcriptRows(screen: Screen, snapshot: SnapshotReader, bounds: Bounds
 			for (let i = low; i <= high; i++) rows[i - first] = map.rows[i - base];
 			return true;
 		}
-		const layout = node.childLines;
 		const children = node.children;
 		// Leaves and padded boxes are opaque; use their native cells.
-		if (!layout || !children || layout.lines.length !== height) return true;
-		if (layout.children.length !== children.length || layout.parts.length !== children.length) return false;
-		for (let i = 0; i < layout.parts.length && base <= last; i++) {
+		if (!layout || !children || layout.height !== height) return true;
+		if (layout.children.length !== children.length || layout.entries.length !== children.length) return false;
+		for (let i = 0; i < layout.entries.length && base <= last; i++) {
 			if (layout.children[i] !== children[i]) return false;
-			const count = layout.parts[i].length;
-			if (count && base + count > first && !visit(layout.children[i], base, count)) return false;
+			const entry = layout.entries[i];
+			const nested = entry.kind === "nested" ? entry.childLines : undefined;
+			const count = entry.kind === "nested" ? entry.childLines.height : entry.lines.length;
+			if (count && base + count > first && !visit(layout.children[i], base, count, nested)) return false;
 			base += count;
 		}
 		return true;

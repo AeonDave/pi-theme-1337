@@ -1,6 +1,6 @@
 # Palette design
 
-All fifteen palettes define all 56 color roles in Pi 1.10.0, including the five optional roles. Each pairs vivid text with dark surfaces, except for the Terminator 2 HUD palette, which uses warm-white text on red-tinted black. Tool output remains legible body text, semantic status roles stay distinct, and no palette ships images.
+All fifteen palettes define all 56 color roles in Pi 1.11.0, including the five optional roles. Each pairs vivid text with dark surfaces, except for the Terminator 2 HUD palette, which uses warm-white text on red-tinted black. Tool output remains legible body text, semantic status roles stay distinct, and no palette ships images.
 
 ## Palette anchors
 

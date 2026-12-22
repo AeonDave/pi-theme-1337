@@ -2,8 +2,13 @@
 
 ## [Unreleased]
 
-- Show a palette-aware Flow shortcut and optional live alert count in the bottom-right editor border when pi-persona-flow is attached. A left click asks Flow to open its shared dashboard without putting a URL in the frame or adding a row.
+## [0.10.0] - 2026-12-22
 
+- Restore clean mouse copies of code cards and sent prompts in Pi 1.11 fullscreen. Its new transcript layout made copies fall back to Pi's text, with borders and display wraps.
+- Update the background of tool rows shown in Pi's own box when they succeed, fail or change palette. Pi 1.11 no longer checks it on every frame.
+- Count `a.ts` and `@a.ts` as separate files in folded rows. Pi 1.11 no longer drops the leading `@`.
+- Align the development SDK with Pi 1.11.0.
+- Show a palette-aware Flow shortcut and optional live alert count in the bottom-right editor border when pi-persona-flow is attached. A left click asks Flow to open its shared dashboard without putting a URL in the frame or adding a row.
 - Mark sent prompts with a single `>` in a rounded accent border. Reuse Pi's existing padding rows and keep the frame out of fullscreen text copies.
 - Copy selected text from the unsent prompt in Pi fullscreen without the frame, centering spaces or display wraps. Preserve typed indentation and line breaks. `Alt+C` still copies the whole draft, expanding folded pastes.
 

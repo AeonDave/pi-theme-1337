@@ -186,7 +186,7 @@ The effect strip opens the editor's block: `FramedEditor.render` reads `getEffec
 
 Pi's fullscreen dock treats the editor container as a single entry. Once Pi clips that entry, keeping the cursor visible does not necessarily keep the status or suggestions visible. Instead, the strip takes only the rows left after reserving one transcript row, the full frame and its menu, pending messages, status indicators, both widget groups and the footer. If there is no space, Pi gets the same frame as with effects off. The effect can grow back during work but not during its fade.
 
-Pi 1.10 exposes the mounted containers through `TUI.children`, but does not pass a height to `render(width)`. For an eligible fullscreen strip the editor measures its five dock siblings with their public `render(width)` methods, at most once each per editor render. As in Pi's own sizing and painting passes, this assumes stable output within a frame. It never renders the transcript for measurement, modifies another component or reads a private layout cache. An unrecognized fullscreen mount gets no strip. Regular mode needs no such measurements. `test/squeeze.test.ts` compares the two states using Pi's real viewport, editor container and layout engine.
+Pi exposes the mounted containers through `TUI.children`, but does not pass a height to `render(width)`. For an eligible fullscreen strip the editor measures its five dock siblings with their public `render(width)` methods, at most once each per editor render. As in Pi's own sizing and painting passes, this assumes stable output within a frame. It never renders the transcript for measurement, modifies another component or reads a private layout cache. An unrecognized fullscreen mount gets no strip. Regular mode needs no such measurements. `test/squeeze.test.ts` compares the two states using Pi's real viewport, editor container and layout engine.
 
 The strip lights up only during an active run, outside blocking prompts and compaction. It starts cold, advances once immediately, then moves half a cell toward the cached thinking level on each spinner tick. Retries keep the same strip. The tick samples pi-persona's optional `persona-background` status and reparses it only on change. Background work changes the signal, never its height or whether the strip exists. For the ten phase-driven patterns and Skynet Dark's diagnostic HUD, work speeds up the motion. The HUD pairs a fixed-width, generated ASCII prefix with half-block pixels. The shared painter measures the prefix with the host ruler and paints only the remaining columns.
 
@@ -202,8 +202,8 @@ Pi owns notices, dialogs, widgets, retry indicators, compaction indicators, and 
 
 ## Development dependencies
 
-The two Pi development packages are pinned to the installed 1.10.0 release.
-The scoped `minimatch` and `semver` overrides apply only to the development SDK in this
+The two Pi development packages are pinned to the installed 1.11.0 release.
+The scoped `semver` override applies only to the development SDK in this
 checkout. Pi manages its own installed dependencies.
 Host packages remain wildcard peers for package loading; this does not promise
 support for older Pi releases. Keep the development pair and lockfile aligned.

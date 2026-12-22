@@ -8,7 +8,7 @@ Fifteen dark palettes for [Pi](https://pi.dev), from phosphor green to Doom’s 
 
 ## Install
 
-Tested with Pi 1.10.0. The package requires Node.js 22.19 or later.
+Tested with Pi 1.11.0. The package requires Node.js 22.19 or later.
 
 ```sh
 pi install npm:@aeondave/pi-theme-1337

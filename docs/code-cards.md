@@ -50,7 +50,7 @@ where Pi cannot change the terminal's own mouse selection.
 
 ## Maintenance
 
-Pi 1.10.0 exposes a Markdown transformer, but no public code-block renderer
+Pi 1.11.0 exposes a Markdown transformer, but no public code-block renderer
 or selection-text filter. The extension registers an identity transformer
 to identify the message type and streaming state. Two reversible adapters
 wrap `Markdown.render` and `TuiAltScreen.getActiveSelectionText`. They rely on

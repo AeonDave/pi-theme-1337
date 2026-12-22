@@ -120,7 +120,11 @@ function setup(cwd: string, options: Options) {
 	const assistant = new AssistantMessageComponent(message, false, options.realTheme ? getMarkdownTheme() : markdownTheme, "", 1, transformers);
 	const slots = Array.from({ length: 7 }, () => new Container());
 	const [document, pendingMessages, status, widgetsAbove, editorBox, widgetsBelow, footerSlot] = slots;
-	document.addChild(assistant);
+	// Pi nests the transcript: header, loaded resources, then the chat messages.
+	const header = new Container(), chat = new Container();
+	header.addChild({ render: () => [""], invalidate() {} });
+	for (const part of [header, new Container(), chat]) document.addChild(part);
+	chat.addChild(assistant);
 	const { root, transcript } = createChatViewport({
 		document, pendingMessages, status, widgetsAbove, editor: editorBox, widgetsBelow, footer: footerSlot,
 	});
@@ -222,16 +226,16 @@ function setup(cwd: string, options: Options) {
 		appendBox() {
 			const box = new Box(1, 1);
 			box.addChild({ render: () => ["tool output"], invalidate() {} });
-			document.addChild(box);
+			chat.addChild(box);
 			return screen();
 		},
 		append(text: string) {
-			document.addChild(new AssistantMessageComponent({ ...message, content: [{ type: "text", text }] }, false, markdownTheme, "", 1, transformers));
+			chat.addChild(new AssistantMessageComponent({ ...message, content: [{ type: "text", text }] }, false, markdownTheme, "", 1, transformers));
 			return screen();
 		},
 		user(text: string, padding = 2) {
-			document.clear();
-			document.addChild(new UserMessageComponent(text, getMarkdownTheme(), padding, transformers));
+			chat.clear();
+			chat.addChild(new UserMessageComponent(text, getMarkdownTheme(), padding, transformers));
 			return screen();
 		},
 		async collect() {
