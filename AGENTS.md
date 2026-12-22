@@ -38,6 +38,7 @@ pi-1337/
 │   ├── frame.ts        # pure: frameEditor / layoutRow / isRuleLine (drops Pi's rules, builds the rounded box, hangs the model label in its top edge)
 │   ├── format.ts       # pure: sanitizers / shortCwd / cleanModel / costTotal / formatCost / formatRunDelta / formatContextWindow / parseBackgroundStatus
 │   ├── tool-lexicon.ts # pure: the one vocabulary for built-in tools (row title, status verb, tally clause)
+│   ├── shell-command.ts # pure: a bash command's leading `cd`, and whether its exit code 1 means "no matches"
 │   ├── tool-view.ts    # pure: compact tool rows, diff previews, the folded-run tally row, the flat row for third-party lines
 │   ├── tool-adapter.ts # pure: switchable polished/baseline row adapter (self shell, fold decisions) + the flat shell for third-party renderers
 │   ├── tool-groups.ts  # pure: runs of settled exploration calls → normal / hidden / summary
@@ -59,6 +60,7 @@ pi-1337/
     ├── box.test.ts       # box geometry: margins, cap, narrow fallback
     ├── editor.test.ts    # framed editor: status roles, ladders, activity overlay, mouse mapping
     ├── tool-lexicon.test.ts  # vocabulary table, prototype-key safety, tally sentences
+    ├── shell-command.test.ts # cd splitting, empty searches, Pi's real bash result
     ├── tool-view.test.ts     # row headings, receding metadata, previews, tally row
     ├── tool-adapter.test.ts  # lanes + folding through the host's real ToolExecutionComponent
     ├── tool-groups.test.ts   # run boundaries, fold rules, expand
@@ -146,7 +148,7 @@ box **and** the fixed prompt gutter shift it correctly — no cursor math needed
   through their memoization and pass-through paths, allocating only when they
   actually transform rows. Do not cast away the host contract.
 - **Pure modules.** `frame.ts` / `format.ts` / `width.ts` / `background.ts` / `avatar.ts` /
-  `tool-lexicon.ts` / `tool-view.ts` / `tool-adapter.ts` / `tool-groups.ts` / `tool-activity.ts` /
+  `tool-lexicon.ts` / `shell-command.ts` / `tool-view.ts` / `tool-adapter.ts` / `tool-groups.ts` / `tool-activity.ts` /
   `run-summary.ts` / `terminal-title.ts` / `quota.ts`
   take data and return `string[]` / numbers — no `ctx`, no I/O, no timers, only
   type-only Pi imports. They test with just `tsx`; keep it that way. `editor.ts`
@@ -563,7 +565,16 @@ box **and** the fixed prompt gutter shift it correctly — no cursor math needed
   show none, and grep with context lines shows only zero or the limit — never
   print a number that cannot be derived. Read titles carry stock Pi's
   `:start-end` range; a bash title is the command's first non-blank line plus
-  ` …` when more follow. A folded tally names its files by basename when the
+  ` …` when more follow. A leading `cd dir` (`&&`, `;` or a newline) is split off
+  by `splitCd`, the one rule the status row's label uses too: the title starts at
+  the command and ` · in dir` follows as the last meta rung to yield, left out
+  when Pi already runs there. One plain `rg`/`grep` that printed nothing and
+  exited 1 (`foundNothing`, pinned against Pi's real bash result) is an answer:
+  success dot, `· no matches`, no result rows, and not a failure in the run
+  summary. A pipe, list, substitution, output or other exit code keeps the error
+  row, and expanding always prints the command and result as they were. This is
+  display only: `isError` and what the model sees do not change. No other
+  command gets an interpretation of its own. A folded tally names its files by basename when the
   whole row fits (`Read width.ts, frame.ts · searched 2 patterns`) and counts
   them otherwise; it never shows a partial or ambiguous list.
   The host still owns image rendering. Active-TUI

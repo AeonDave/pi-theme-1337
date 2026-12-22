@@ -21,6 +21,7 @@
  */
 
 import { recordOf, sanitizeInlineText, textOf } from "./format.ts";
+import { splitCd } from "./shell-command.ts";
 import { toolWords } from "./tool-lexicon.ts";
 
 /** A running call worth naming, ready for the status row. */
@@ -60,17 +61,14 @@ function bounded(value: unknown): string {
 	return last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut;
 }
 
-/** `cd <path> &&` / `cd <path>;` — navigation noise in front of the real command. */
-const CD_PREFIX = /^cd\s+(?:"[^"]*"|'[^']*'|\S+)\s*(?:&&|;)\s*/;
-
 /** First meaningful command line: blank and `#` comment lines skipped, a leading `cd` dropped. */
 function commandTarget(command: unknown): string {
-	for (const raw of bounded(command).split("\n")) {
+	const text = bounded(command);
+	for (const raw of (splitCd(text)?.rest ?? text).split("\n")) {
 		// Judge the line as it would display: a row of bare controls is as blank as whitespace.
 		const line = sanitizeInlineText(raw);
 		if (!line || line.startsWith("#")) continue;
-		const rest = line.replace(CD_PREFIX, "");
-		return rest.trim() ? rest : line;
+		return splitCd(line)?.rest ?? line;
 	}
 	return "";
 }

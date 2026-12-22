@@ -31,6 +31,9 @@ test("bash names the first meaningful line, past comments and a leading cd", () 
 	assert.equal(describeToolActivity("bash", { command: "cd /repo && npm test" }), "Running npm test…");
 	assert.equal(describeToolActivity("bash", { command: "cd \"C:\\my repo\"; npm run build" }), "Running npm run build…");
 	assert.equal(describeToolActivity("bash", { command: "# run the suite\n\n  npm test -- --watch\nnpm run lint" }), "Running npm test -- --watch…");
+	assert.equal(describeToolActivity("bash", { command: "cd /repo\nnpm test" }), "Running npm test…");
+	assert.equal(describeToolActivity("bash", { command: "# suite\ncd /repo && npm test" }), "Running npm test…");
+	assert.equal(describeToolActivity("bash", { command: "cd a&&b; c" }), "Running b; c…", "never past the command's own operator");
 	assert.equal(describeToolActivity("bash", { command: "cd /repo" }), "Running cd /repo…", "a bare cd is the command itself");
 	assert.equal(describeToolActivity("bash", { command: "\r\nmake all\r\n" }), "Running make all…");
 });

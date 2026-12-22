@@ -14,6 +14,7 @@ import {
 	textOf,
 } from "./format.ts";
 import { changedSpans, type DiffSpan } from "./diff-spans.ts";
+import { foundNothing, splitCd } from "./shell-command.ts";
 import { toolWords } from "./tool-lexicon.ts";
 import { clipTextRows, stripAnsi, truncateToWidth, visibleWidth } from "./width.ts";
 
@@ -103,7 +104,10 @@ function heading(name: string, args: Record<string, unknown>, cwd: string): Pick
 	const verb = toolWords(name)?.title;
 	if (!verb) return { text: `● ${label(name) || "Tool"}` };
 	const prefix = `● ${verb} `;
-	if (name === "bash") return { text: prefix + commandTitle(args.command) };
+	if (name === "bash") {
+		const command = textOf(args.command);
+		return { text: prefix + commandTitle(splitCd(command)?.rest ?? command) };
+	}
 	const path = pathLabel(args.path, cwd);
 	if (name === "grep" || name === "find") return { text: `${prefix}“${label(args.pattern)}” in ${path}` };
 	const range = name === "read" ? label(readRange(args.offset, args.limit)) : "";
@@ -112,14 +116,20 @@ function heading(name: string, args: Record<string, unknown>, cwd: string): Pick
 	return textOf(args.path).length > PREVIEW_CHARS ? { text } : { text, tail: { pathPrefix: prefix } };
 }
 
+/** Where a command's leading `cd` takes it; "" when that is where Pi runs it anyway. */
+function commandFolder(command: string, cwd: string): string {
+	const dir = splitCd(command)?.dir;
+	const shown = dir ? pathLabel(dir, cwd) : ".";
+	return shown === "." ? "" : ` · in ${shown}`;
+}
+
 /**
  * A script's first line, not its lines folded into one: "set -e for f in …"
  * reads as another command. " …" says more lines follow (the expanded row
  * prints them). Only a bounded head is inspected; a head that ends past the
  * first line is itself more of the script.
  */
-function commandTitle(value: unknown): string {
-	const command = textOf(value);
+function commandTitle(command: string): string {
 	const head = command.slice(0, PREVIEW_CHARS);
 	let first = "";
 	for (const { start, end } of lineSpans(head)) {
@@ -646,11 +656,11 @@ const OUTCOME = Symbol("pi1337-outcome");
 type OutcomeRecord = { content: ToolResult["content"]; details: unknown; text: string };
 type RowState = { [OUTCOME]?: OutcomeRecord };
 
-function recordOutcome(state: RowState, toolName: string, args: Record<string, unknown>, result: ToolResult, settled: boolean): void {
+function recordOutcome(state: RowState, toolName: string, args: Record<string, unknown>, result: ToolResult, settled: boolean, known = ""): void {
 	const last = state[OUTCOME];
 	if (!settled) { state[OUTCOME] = undefined; return; }
 	if (last?.content === result.content && last.details === result.details) return;
-	state[OUTCOME] = { content: result.content, details: result.details, text: outcomeOf(toolName, args, result) };
+	state[OUTCOME] = { content: result.content, details: result.details, text: known || outcomeOf(toolName, args, result) };
 }
 
 const count = (n: number, one: string, many: string, more = false) => more ? `${n}+ ${many}` : plural(n, one, many);
@@ -745,7 +755,9 @@ export function createToolView(toolName: string, expandHint: () => string, depen
 				// Sub-second timings are noise next to the title; settled slow calls earn one.
 				const duration = !context.isPartial && typeof context.durationMs === "number" && Number.isFinite(context.durationMs) && context.durationMs >= 1000
 					? ` · ${formatDuration(context.durationMs)}` : "";
-				const settled = !context.expanded && !context.isPartial && !context.isError && quiet;
+				// Only a search that found nothing leaves an outcome on a failed call.
+				const answered = context.isError && state[OUTCOME] !== undefined;
+				const settled = !context.expanded && !context.isPartial && (!context.isError || answered) && quiet;
 				const hint = settled ? ` (${label(expandHint()) || "expand"})` : "";
 				// Derived from tool text, so it is sanitized like any other foreign label.
 				const found = settled ? label(state[OUTCOME]?.text) : "";
@@ -757,8 +769,11 @@ export function createToolView(toolName: string, expandHint: () => string, depen
 				// the first rung to go, and gone with the final result: by then it either
 				// held or the error says so.
 				const timeout = toolName === "bash" && context.isPartial ? timeoutRung(recordOf(args).timeout) : "";
-				const rows: Row[] = [{ ...heading(toolName, recordOf(args), context.cwd), color: "toolTitle", dot: statusRole(context),
-					meta: timeout ? [timeout + meta[0]!, ...meta] : meta }];
+				const rungs = timeout ? [timeout + meta[0]!, ...meta] : meta;
+				// Another folder is part of what ran: it outlasts the count, the time and the hint.
+				const folder = toolName === "bash" ? commandFolder(textOf(recordOf(args).command), context.cwd) : "";
+				const rows: Row[] = [{ ...heading(toolName, recordOf(args), context.cwd), color: "toolTitle", dot: answered ? "success" : statusRole(context),
+					meta: folder ? [...rungs.map(rung => folder + rung), folder, rungs.at(-1)!] : rungs }];
 				if (context.expanded) {
 					const allArgs = recordOf(args);
 					if (toolName === "bash") {
@@ -773,9 +788,10 @@ export function createToolView(toolName: string, expandHint: () => string, depen
 			}, outcomeKey);
 		},
 		renderResult(result, options, theme, context) {
-			if (quiet) recordOutcome(context.state as RowState, toolName, recordOf(context.args), result,
-				!options.isPartial && !context.isPartial && !context.isError);
 			const partial = options.isPartial || context.isPartial;
+			const nothing = context.isError && toolName === "bash" && foundNothing(textOf(recordOf(context.args).command), result);
+			const failed = context.isError && !nothing;
+			if (quiet) recordOutcome(context.state as RowState, toolName, recordOf(context.args), result, !partial && !failed, nothing ? "no matches" : "");
 			const imageRead = toolName === "read" && result.content.some(block => block.type === "image");
 			const warning = imageRead ? readImageWarning(result.details) : undefined;
 			const compactImageRead = imageRead && !options.expanded && !partial && !context.isError;
@@ -790,7 +806,7 @@ export function createToolView(toolName: string, expandHint: () => string, depen
 					const rows = fileRows(toolName, recordOf(context.args), result, options.expanded, hint, dependencies.highlightCode);
 					if (rows) return rows;
 				}
-				const rows = resultRows(result, options.expanded, partial, context.isError, hint, quiet, attachmentHint?.());
+				const rows = resultRows(result, options.expanded, partial, failed, hint, quiet, attachmentHint?.());
 				if (warning) rows.push(warning);
 				return rows;
 			}, attachmentHint);

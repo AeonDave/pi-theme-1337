@@ -98,6 +98,19 @@ test("collector counts files, lines, commands and failures, nested calls include
 	]);
 });
 
+test("a shell search that found nothing is a command, not a failure, as its row says", () => {
+	const nothing = { content: [{ type: "text", text: "(no output)\n\nCommand exited with code 1" }] };
+	const c = createRunCollector();
+	c.start(0);
+	for (const [i, [tool, command]] of ([["bash", "rg x src"], ["bash", "npm test"], ["bash", "rg x src | head"], ["powershell", "rg x src"]] as const).entries()) {
+		c.toolStart(`${i}`, tool, { command }, CWD);
+		c.toolEnd(`${i}`, tool, nothing, true, false);
+	}
+	c.toolEnd("unseen", "bash", nothing, true, false); // its start was never seen: nothing says it was a search
+	const data = c.finish(1, false, 0)!;
+	assert.deepEqual([data.commands, data.commandsFailed, data.tools, data.toolsFailed], [5, 4, 5, 4]);
+});
+
 test("a path both written and edited counts once, as written, in first-touched order", () => {
 	const c = createRunCollector();
 	c.start(0);

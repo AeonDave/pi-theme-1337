@@ -18,6 +18,7 @@ import {
 	backgroundDetail, backgroundSummary, backgroundWorkOf, formatDuration, plural, recordOf, sanitizeInlineText, textOf,
 	type BackgroundWork,
 } from "./format.ts";
+import { foundNothing } from "./shell-command.ts";
 import { countLines, pathLabel, view, type ViewRow } from "./tool-view.ts";
 
 export const RUN_SUMMARY_TYPE = "pi1337-run-summary";
@@ -133,6 +134,8 @@ interface PendingCall {
 	path?: string;
 	key?: string;
 	lines?: number;
+	/** bash: decides at the end whether an exit code 1 was a failure. */
+	command?: string;
 }
 
 interface TrackedFile extends RunSummaryFile {
@@ -232,6 +235,7 @@ export function createRunCollector(): RunCollector {
 		toolStart(callId, toolName, args, cwd) {
 			if (!callId || pending.has(callId)) return;
 			const call: PendingCall = { toolName };
+			if (toolName === "bash") call.command = textOf(recordOf(args).command);
 			if (toolName === "edit" || toolName === "write") {
 				const record = recordOf(args);
 				const path = pathLabel(record.path, cwd).slice(0, MAX_PATH_CHARS);
@@ -251,6 +255,8 @@ export function createRunCollector(): RunCollector {
 		toolEnd(callId, toolName, result, isError, nested) {
 			const call = pending.get(callId) ?? { toolName };
 			pending.delete(callId);
+			// The row of such a search says "no matches", not failed.
+			if (toolName === "bash" && foundNothing(call.command, result)) isError = false;
 			tools++;
 			if (isError) toolsFailed++;
 			if (SHELL_TOOLS.has(toolName)) {

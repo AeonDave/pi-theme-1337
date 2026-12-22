@@ -982,6 +982,52 @@ test("a multi-line command shows its first line and says more follows", () => {
 	assert.match(expanded, /set -e …\n.*set -e\n.*npm test/, "the expanded row still prints the whole command");
 });
 
+test("a leading cd gives way to the command it prepares, and names the folder when it is another one", () => {
+	const title = (command: string, patch: Partial<Context> = {}) => plain(call("bash", { command }, { cwd: "D:\\Sources\\app", ...patch }));
+	assert.equal(title("cd D:/Sources/app && npm test"), " ● $ npm test (ctrl+o expand)", "Pi already starts there");
+	assert.equal(title("cd D:/Sources/app/packages/web && npm test"), " ● $ npm test · in packages/web (ctrl+o expand)");
+	assert.equal(title("cd ../other && npm test"), " ● $ npm test · in ../other (ctrl+o expand)");
+	assert.equal(title("cd web\nnpm test\nnpm run lint"), " ● $ npm test … · in web (ctrl+o expand)");
+	assert.equal(title("cd web"), " ● $ cd web (ctrl+o expand)", "a bare cd is the command");
+	assert.equal(title("cd \"\x1b[2Jw\u202eeb\" && ls"), " ● $ ls · in web (ctrl+o expand)", "the folder is sanitized like any label");
+	assert.equal(title("cd web && npm test", { isPartial: true, durationMs: undefined }), " ● $ npm test · in web");
+	assert.equal(title("cd web && npm test", { isError: true, durationMs: 4210 }), " ● $ npm test · in web · 4.2s");
+	const expanded = title("cd web && npm test", { expanded: true }).split("\n").map(line => line.trim());
+	assert.deepEqual(expanded, ["● $ npm test · in web", "cd web && npm test"], "the expanded row prints the command as it ran");
+	// The folder outlasts the count, the time and the hint; the command outlasts them all.
+	const row = hostRow("bash", { command: "cd web && npm test" }, { durationMs: 4210 });
+	row.settle("one\ntwo");
+	const seen = new Set(Array.from({ length: 80 }, (_, i) => plain(row.header(), 80 - i)));
+	assert.deepEqual([...seen].slice(0, 6), [
+		" ● $ npm test · in web · 2 lines · 4.2s (ctrl+o expand)", " ● $ npm test · in web · 2 lines · 4.2s", " ● $ npm test · in web · 2 lines",
+		" ● $ npm test · in web", " ● $ npm test", " ● $ npm te…",
+	]);
+});
+
+test("a shell search without matches reads as an answer, not as a failure", () => {
+	const nothing = "(no output)\n\nCommand exited with code 1";
+	const row = hostRow("bash", { command: "cd /work && rg -n legacyFlag src" }, { isError: true });
+	const header = row.header();
+	assert.ok(header.render(120)[0]!.includes(theme.fg("error", "●")), "an error until its result says otherwise");
+	assert.deepEqual(row.settle(nothing).render(120), [], "no red result under it");
+	assert.equal(plain(header), " ● $ rg -n legacyFlag src · no matches (ctrl+o expand)");
+	assert.ok(header.render(120)[0]!.includes(theme.fg("success", "●")));
+	const open = { expanded: true };
+	const body = row.settle(nothing, undefined, open).render(120);
+	assert.match(body.map(stripAnsi).join("\n"), /Command exited with code 1/, "expanding still shows what the shell said");
+	assert.ok(!body.join("").includes(theme.fg("error", "").split("m")[0] + "m"), "and not in red");
+	assert.ok(row.header(open).render(120)[0]!.includes(theme.fg("success", "●")));
+	for (const [command, text] of [
+		["rg -n legacyFlag src | head", nothing], ["npm test", nothing], ["rg '(' src", "regex parse error\n\nCommand exited with code 2"],
+		["rg x src", "(no output)\n\nCommand exited with code 2"],
+	] as const) {
+		const failed = hostRow("bash", { command }, { isError: true });
+		assert.match(plain(failed.settle(text)), /Command exited with code/, command);
+		assert.ok(failed.header().render(120)[0]!.includes(theme.fg("error", "●")), command);
+		assert.doesNotMatch(plain(failed.header()), /no matches/, command);
+	}
+});
+
 const running = { isPartial: true, durationMs: undefined } as const;
 
 test("a running command names the timeout it was given, as one dim rung; a settled row does not", () => {
