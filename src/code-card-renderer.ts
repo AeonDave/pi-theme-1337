@@ -7,31 +7,25 @@ import { cardCopyRows, copyInterval, proseCopyRows, tabbedSource, type CopyRow, 
 import { frameUserMessage, USER_INSET } from "./user-card.ts";
 import { isImageProtocolLine } from "./width.ts";
 
-// This describes the private contract tested by probeMarkdown. Only render
-// is wrapped on the prototype. Collect block/token output for one cold render
-// on the observed instance, never on a streaming delta or by replaying a lexer.
-type Token = {
-	type: string; raw: string; text?: string; lang?: string; loose?: boolean;
-	items?: { task?: boolean; tokens: Token[] }[];
-};
+// The private contract tested by probeMarkdown. Only render is wrapped on the
+// prototype; renderBlock is shadowed on one instance, for one cold render.
+type Token = { type: string; raw: string; text?: string; lang?: string };
 type Lines = readonly string[];
 type Block = { lines: Lines; width: number; nextTokenType?: string; highlightedCode: Map<string, Lines> };
 type HostMarkdown = {
 	text: string; paddingX: number; paddingY: number; theme: MarkdownTheme; defaultTextStyle?: DefaultTextStyle;
-	options: MarkdownOptions; cachedText?: string; cachedWidth?: number; cachedLines?: string[];
-	cachedTokens?: WeakRef<{ source: string; tokens: Token[] }>;
+	options: MarkdownOptions; cachedText?: string; cachedWidth?: number; cachedLines?: Lines;
 	blocks?: WeakRef<Map<string, Block>>;
-	render(this: HostMarkdown, width: number): readonly string[];
+	render(this: HostMarkdown, width: number): Lines;
 	renderBlock(this: HostMarkdown, block: Block, token: Token, next: string | undefined, width: number, inner: number): void;
-	renderToken(this: HostMarkdown, token: Token, ...args: unknown[]): string[];
+	renderToken(this: HostMarkdown, token: Token, width: number, next?: string): string[];
 	invalidate(): void;
 };
-type Surface = "assistant" | "user" | undefined;
-type Capture = { token: Token; logical: string[]; tasks?: boolean[] };
-type Recordings = {
-	fresh: { token: Token; next?: string; lines: Lines }[];
-	reused: Map<string, Lines>;
-};
+type Host = { native: HostMarkdown["render"]; style: TranscriptStyle };
+/** What an off-screen render leaves for the copy map: every block, in order. */
+type Trace = { source: string; inset: number; blocks: { token: Token; lines: Lines; layout?: CodeCardLayout; logical: Lines }[] };
+/** No block wraps at this width, and Pi pads only in renderBlock, never in renderToken. */
+const UNWRAPPED = 1e9;
 
 function completeFence(raw: string): boolean {
 	const opening = /^ {0,3}(`{3,}|~{3,})[^\n]*\n/.exec(raw);
@@ -43,19 +37,6 @@ function completeFence(raw: string): boolean {
 	if (start < opening[0].length) return false;
 	const closing = /^ {0,3}(`+|~+)[ \t]*$/.exec(raw.slice(start, end));
 	return !!closing && closing[1][0] === marker[0] && closing[1].length >= marker.length;
-}
-
-function captureFor(token: Token): Capture | undefined {
-	if (["paragraph", "heading", "space", "text"].includes(token.type)) return { token, logical: [] };
-	if (token.type !== "list" || token.loose || !token.items?.length) return;
-	const tasks: boolean[] = [];
-	for (const item of token.items) {
-		const tokens = item.tokens;
-		const offset = item.task && tokens?.[0]?.type === "checkbox" ? 1 : 0;
-		if (tokens?.length !== offset + 1 || !["text", "paragraph"].includes(tokens[offset].type)) return;
-		tasks.push(!!item.task);
-	}
-	return { token, logical: [], tasks };
 }
 
 function drawCard(md: HostMarkdown, block: Block, token: Token, width: number, inner: number, metrics: CodeCardMetrics, style: TranscriptStyle) {
@@ -76,104 +57,41 @@ function drawCard(md: HostMarkdown, block: Block, token: Token, width: number, i
 }
 
 export function createCodeCardRenderer(deps: CodeCardRendererDependencies): CodeCardRenderer {
-	let enabled = false;
+	const { metrics } = deps;
+	let host: Host | undefined;
 	let disposed = false;
-	let observing: { surface?: Surface } | undefined;
-	let surfaces = new WeakMap<HostMarkdown, Surface>();
-	// Key by the immutable rendered rows, not Pi's mutable block. Do not
-	// attach metadata to a host object or retain a token tree.
-	let layouts = new WeakMap<Lines, CodeCardLayout | CopyRow[]>();
-	const active = () => { try { return enabled && deps.isActive(); } catch { return false; } };
-	// A user frame and its copy map belong to the same native render. Never
-	// mutate Pi's output array or use equal-looking text as a cache key.
-	let snapshots = new WeakMap<object, { native: Lines; view: SelectionSnapshot }>();
-	const copy = createMouseCopy(deps.metrics, () => active() ? deps.currentTui?.() : undefined, node => snapshots.get(node));
-	const hook = methodHook<HostMarkdown, [number], readonly string[]>();
+	let observing: { surface?: "assistant" | "user"; final?: boolean } | undefined;
+	/** Components whose cached fences are cards, not Pi's own. */
+	let carded = new WeakSet<HostMarkdown>();
+	const active = () => { try { return !!host && deps.isActive(); } catch { return false; } };
+	const copy = createMouseCopy(metrics, () => active() ? deps.currentTui?.() : undefined, node => host && copyMap(node, host));
+	const hook = methodHook<HostMarkdown, [number], Lines>();
 
-	// Only keep the row map after the render job, not the weak token/block
-	// caches or a duplicate copy of the message returned by other transformers.
-	function mapRows(md: HostMarkdown, lines: Lines, source: string, records: Recordings): CopyRow[] | undefined {
-		if (lines !== md.cachedLines || md.cachedWidth === undefined) return;
-		const parsed = md.cachedTokens?.deref();
-		if (!parsed || parsed.source !== source.replace(/\t/g, "   ")) return;
-		const blocks = md.blocks?.deref();
-		const rows: CopyRow[] = new Array(md.paddingY);
-		const recover = tabbedSource(source, parsed.tokens);
-		let cursor = 0;
-		for (const [index, token] of parsed.tokens.entries()) {
-			const next = parsed.tokens[index + 1]?.type;
-			const fresh = records.fresh[cursor];
-			const painted = fresh?.token === token && fresh.next === next ? records.fresh[cursor++].lines
-				: records.reused.get(token.raw) ?? blocks?.get(token.raw)?.lines;
-			if (!painted || !painted.every((s, i) => lines[rows.length + i] === s)) return;
-			records.reused.set(token.raw, painted);
-			const layout = layouts.get(painted);
-			// Advance over all tokens. A trailing spacer has no mapping and is
-			// copied as an ordinary blank row, like any other host spacer.
-			const body = recover?.(index, Array.isArray(layout) ? undefined : layout);
-			const mapped = !layout || Array.isArray(layout) ? layout : cardCopyRows(layout, body ?? layout.body);
-			for (let i = 0; i < painted.length; i++) rows.push(mapped?.[i]);
-		}
-		if (cursor !== records.fresh.length || rows.length + md.paddingY !== lines.length) return;
-		rows.length = lines.length; // include matching bottom padding, just like the top
-		return rows;
-	}
-
-	function render(md: HostMarkdown, width: number, native: HostMarkdown["render"], style: TranscriptStyle) {
+	/** Paint only: a warm frame is Pi's own cache, and nothing is kept for a copy that may never come. */
+	function render(md: HostMarkdown, width: number, { native, style }: Host, trace?: Trace): Lines {
 		const options = md.options;
 		const transform = options?.transform;
-		if (typeof transform !== "function") return native.call(md, width);
-		if (md.cachedLines && md.cachedText === md.text && md.cachedWidth === width) {
-			const lines = native.call(md, width);
-			const saved = md.paddingY === 1 ? snapshots.get(md) : undefined;
-			return saved?.native === lines ? saved.view.lines : lines;
-		}
-		if (!Object.isExtensible(md) || Object.hasOwn(md, "renderBlock") || Object.hasOwn(md, "renderToken")) return native.call(md, width);
+		if ((typeof transform !== "function" && !trace) || (md.cachedLines && md.cachedText === md.text && md.cachedWidth === width) ||
+			!Object.isExtensible(md) || Object.hasOwn(md, "renderBlock")) return native.call(md, width);
 		// Pi supplies this pair of options and a blank row on each side only
 		// for user messages. Reserve rail space for width-sensitive transformers;
 		// only the actual user observer can authorize changing a block.
 		const reserve = md.paddingY === 1 && typeof md.defaultTextStyle?.bgColor === "function" &&
 			options.preserveOrderedListMarkers && options.preserveBackslashEscapes &&
 			width - 2 * (md.paddingX + USER_INSET) >= 8 ? 2 * USER_INSET : 0;
-		let userColumns = 0;
-		const nativeBlock = md.renderBlock, nativeToken = md.renderToken;
-		let capture: Capture | undefined;
-		let records: Recordings | undefined;
-		let source = "";
-		const observation: { surface?: Surface } = {};
-		const tokenHook: HostMarkdown["renderToken"] = function (token, ...args) {
-			const logical = nativeToken.call(this, token, ...args);
-			if (capture?.token === token) {
-				if (!capture.tasks) capture.logical = logical;
-			} else if (capture?.tasks && logical.length === 1 && token.type !== "checkbox") capture.logical.push(logical[0]);
-			return logical;
-		};
+		const nativeBlock = md.renderBlock;
+		const observation: NonNullable<typeof observing> = {};
+		let cards = false;
+		let columns = 0;
 		const blockHook: HostMarkdown["renderBlock"] = function (block, token, next, w, inner) {
-			if (!records) return nativeBlock.call(this, block, token, next, w, inner);
-			// A repeated raw block may already have painted its first occurrence
-			// from Pi's previous cache. Save it before a new successor changes it.
-			if (block.width === w && !records.reused.has(token.raw)) records.reused.set(token.raw, block.lines);
-			const card = observation.surface === "assistant" && drawCard(this, block, token, w, inner, deps.metrics, style);
+			const card = cards ? drawCard(this, block, token, w, inner, metrics, style) : undefined;
 			if (card) {
 				block.lines = next && next !== "space" ? [...card.lines, " ".repeat(w)] : card.lines;
-				block.width = w;
 				block.nextTokenType = next;
-				layouts.set(block.lines, card.layout);
-			} else {
-				const current = captureFor(token);
-				capture = current;
-				try {
-					nativeBlock.call(this, block, token, next, w - userColumns, inner - userColumns);
-					if (userColumns) block.width = w; // Pi keys reuse by the outer render width.
-				} finally { capture = undefined; }
-				if (current?.logical.length) {
-					try {
-						const rows = proseCopyRows(current.logical, block.lines, this.paddingX, deps.metrics, current.tasks);
-						if (rows) layouts.set(block.lines, rows);
-					} catch { /* selection is optional */ }
-				}
-			}
-			records.fresh.push({ token, next, lines: block.lines });
+			} else nativeBlock.call(this, block, token, next, w - columns, inner - columns);
+			// Pi keys reuse by the outer width. A trace must see every block, repeats too.
+			block.width = trace ? -1 : w;
+			trace?.blocks.push({ token, lines: block.lines, layout: card?.layout, logical: card ? [] : this.renderToken(token, UNWRAPPED, next) });
 		};
 		// The observer may be anywhere in Pi's chain. Intercept the chain's
 		// return value once, so later transformers and Mermaid are honored too.
@@ -182,59 +100,83 @@ export function createCodeCardRenderer(deps: CodeCardRendererDependencies): Code
 			transform(text, available) {
 				const outer = observing;
 				observing = observation;
-				const columns = reserve && !isImageProtocolLine(text) ? reserve : 0;
-				try { source = transform.call(options, text, available - columns); }
+				const rails = isImageProtocolLine(text) ? 0 : reserve;
+				let source: string;
+				try { source = transform ? transform.call(options, text, available - rails) : text; }
 				finally { observing = outer; }
-				const surface = observation.surface;
 				// Image protocols are positioned by the host. A transformer can
 				// introduce one even when the original prompt contained only text.
-				if (surface === "user" && columns && (source === text || !isImageProtocolLine(source))) userColumns = columns;
-				const framed = surface === "user" && !userColumns ? undefined : surface;
-				// Rebuild unchanged layouts only when eligibility changes (stream
-				// to final or vice versa), never for ordinary message deltas.
-				if (surfaces.get(md) !== framed) {
+				if (observation.surface === "user" && (source === text || !isImageProtocolLine(source))) columns = rails;
+				cards = observation.surface === "assistant" && observation.final === true;
+				// The final update changes how complete fences look, not their source
+				// or width, so Pi would reuse them. Its other blocks stay as they are.
+				if (cards !== carded.has(md)) {
 					const blocks = md.blocks?.deref();
-					if (blocks instanceof Map) for (const block of blocks.values()) block.width = -1;
-					surfaces.set(md, framed);
+					if (blocks instanceof Map) for (const [raw, block] of blocks) if (completeFence(raw)) block.width = -1;
+					if (cards) carded.add(md); else carded.delete(md);
 				}
-				if (surface) {
-					records = { fresh: [], reused: new Map() };
-					md.renderBlock = blockHook;
-					md.renderToken = tokenHook;
-				}
+				if (trace) trace.source = source;
+				if (cards || columns || trace) md.renderBlock = blockHook;
 				return source;
 			},
 		};
 		try {
 			if (!Reflect.set(md, "options", scoped)) return native.call(md, width);
 			const lines = native.call(md, width);
-			if (records && md.cachedWidth === width && md.cachedText === md.text) {
-				try {
-					const rows = mapRows(md, lines, source, records);
-					if (rows) {
-						const card = userColumns ? frameUserMessage(lines, rows, width, md.paddingX, style, deps.metrics) : undefined;
-						const view = card ?? { width, lines, rows };
-						snapshots.set(md, { native: lines, view });
-						return view.lines;
-					}
-				} catch { /* preserve native selection on unknown layouts */ }
-			}
-			return lines;
+			const framed = columns && lines === md.cachedLines ? frameUserMessage(lines, width, md.paddingX, style, metrics) : undefined;
+			if (!framed) return lines;
+			if (trace) trace.inset = USER_INSET;
+			// Pi's own cache serves the frame from here on; its array is not edited.
+			return md.cachedLines = framed;
 		} finally {
 			if (md.options === scoped) md.options = options;
-			if (md.renderToken === tokenHook) Reflect.deleteProperty(md, "renderToken");
 			if (md.renderBlock === blockHook) Reflect.deleteProperty(md, "renderBlock");
 		}
 	}
 
+	/** Lay a selected message out once more, off screen, and align each block with
+	 * its own unwrapped text. Pi runs transformers again on every resize, so one
+	 * more pass is part of their contract; a different result means no map. */
+	function copyMap(node: object, host: Host): SelectionSnapshot | undefined {
+		const ctor = deps.Markdown as typeof Markdown;
+		if (!(node instanceof ctor)) return;
+		const md = node as unknown as HostMarkdown;
+		const { cachedLines: lines, cachedWidth: width, paddingX, paddingY } = md;
+		if (!lines || width === undefined || md.cachedText !== md.text) return;
+		// Same theme, colors included: they count toward a card's size budget.
+		const twin = new ctor(md.text, paddingX, paddingY, md.theme, md.defaultTextStyle, md.options) as unknown as HostMarkdown;
+		const trace: Trace = { source: "", inset: 0, blocks: [] };
+		const again = render(twin, width, host, trace);
+		if (again.length !== lines.length || again.some((line, i) => line !== lines[i] && metrics.stripAnsi(line) !== metrics.stripAnsi(lines[i]))) return;
+		const { inset, blocks } = trace;
+		const edge: CopyRow[] = Array(paddingY).fill(inset ? "frame" : undefined);
+		const rows = [...edge];
+		const recover = tabbedSource(trace.source, blocks.map(block => block.token));
+		for (const [index, { lines: painted, layout, logical }] of blocks.entries()) {
+			// Advance over all tokens, not just the cards.
+			const body = recover?.(index, layout);
+			const mapped = layout ? cardCopyRows(layout, body ?? layout.body) : proseCopyRows(logical, painted, paddingX, metrics);
+			for (const [i, line] of painted.entries()) {
+				const row = mapped?.[i];
+				if (row === "frame") { rows.push(row); continue; }
+				// Tables and anything else laid out for this width copy as displayed.
+				const text = row ? "" : metrics.stripAnsi(line).slice(paddingX).trimEnd();
+				rows.push(row ? { ...row, left: row.left + inset } : { line: { text, indent: 0 }, start: 0, end: text.length, left: paddingX + inset });
+			}
+		}
+		rows.push(...edge);
+		return rows.length === lines.length ? { width, lines, rows } : undefined;
+	}
+
 	const observe: CodeCardRenderer["observe"] = (text, context) => {
-		if (observing && context?.isStreaming === false && (context.messageType === "assistant" || context.messageType === "user")) {
+		if (observing && (context?.messageType === "assistant" || context?.messageType === "user")) {
 			observing.surface = context.messageType;
+			observing.final = context.isStreaming === false;
 		}
 		return text;
 	};
 
-	// Check the actual transformer, cache, wrapping and row-map behavior before
+	// Check the actual transformer, cache, wrapping and copy behavior before
 	// installing either hook. This throwaway component has no terminal, session
 	// or global theme. No version string predicts that contract.
 	function probeMarkdown(ctor: typeof Markdown): boolean {
@@ -245,7 +187,7 @@ export function createCodeCardRenderer(deps: CodeCardRendererDependencies): Code
 			quote: plain, quoteBorder: plain, hr: plain, listBullet: plain, bold: plain, italic: plain,
 			strikethrough: plain, underline: plain, highlightCode: body => { highlights++; return [body]; },
 		};
-		const sample = "ok\n\n```txt\na\tbcdefgh\n```";
+		const sample = "- ok then, wrap\n\n```txt\na\tbcdefgh\n```";
 		let streaming = true;
 		const probe = new ctor(sample, 1, 0, theme, undefined, {
 			transform: text => {
@@ -254,26 +196,22 @@ export function createCodeCardRenderer(deps: CodeCardRendererDependencies): Code
 			},
 		});
 		const md = probe as unknown as HostMarkdown;
-		const style = { border: plain, label: plain, userBorder: plain };
-		const first = render(md, 16, md.render, style);
-		if (!first.some(line => line.includes("```txt"))) return false;
+		const host: Host = { native: md.render, style: { border: plain, label: plain, userBorder: plain } };
+		if (!render(md, 16, host).some(line => line.includes("```txt"))) return false;
 		streaming = false;
 		probe.setText(sample);
-		const lines = render(md, 16, md.render, style);
-		const view = snapshots.get(md)?.view;
-		const result = view && copyInterval(view.rows, 0, Infinity);
-		if (!lines.some(line => line.includes("╭─ txt ")) || result !== "ok\n\na\tbcdefgh" ||
-			!lines.every(line => deps.metrics.visibleWidth(line) === 16) || probe.render(16) !== lines ||
-			transforms !== 2 || highlights !== 1) return false;
+		const lines = render(md, 16, host);
+		if (!lines.some(line => line.includes("╭─ txt ")) || !lines.every(line => metrics.visibleWidth(line) === 16) ||
+			probe.render(16) !== lines || md.cachedLines !== lines || transforms !== 2 || highlights !== 1) return false;
+		const map = copyMap(md, host);
+		if (!map || copyInterval(map.rows, 0, Infinity) !== "- ok then, wrap\n\na\tbcdefgh") return false;
 		probe.invalidate();
 		return !md.cachedLines && !md.blocks;
 	}
 
 	function disable() {
-		enabled = false;
-		surfaces = new WeakMap();
-		layouts = new WeakMap();
-		snapshots = new WeakMap();
+		host = undefined;
+		carded = new WeakSet();
 		copy.disable();
 		hook.disable();
 	}
@@ -282,15 +220,16 @@ export function createCodeCardRenderer(deps: CodeCardRendererDependencies): Code
 		observe,
 		enable(style) {
 			if (disposed) return { ok: false, reason: "disposed" };
-			if (enabled) return { ok: true };
+			if (host) return { ok: true };
 			try {
 				if (typeof deps.Markdown !== "function") return { ok: false, reason: "missing Markdown" };
 				const proto = deps.Markdown.prototype as HostMarkdown;
 				if (!proto || [proto.render, proto.renderBlock, proto.renderToken, proto.invalidate].some(fn => typeof fn !== "function")) return { ok: false, reason: "unsupported Markdown shape" };
-				const { visibleWidth, sliceByColumn, stripAnsi } = deps.metrics;
-				if ([visibleWidth, sliceByColumn, stripAnsi].some(fn => typeof fn !== "function")) return { ok: false, reason: "missing metrics" };
-				const installed = hook.enable(proto, "render", () => probeMarkdown(deps.Markdown as typeof Markdown), native => function (width) {
-					return active() ? render(this, width, native, style) : native.call(this, width);
+				if ([metrics.visibleWidth, metrics.sliceByColumn, metrics.stripAnsi].some(fn => typeof fn !== "function")) return { ok: false, reason: "missing metrics" };
+				let ready: Host | undefined;
+				const installed = hook.enable(proto, "render", () => probeMarkdown(deps.Markdown as typeof Markdown), native => {
+					const own = ready = { native, style };
+					return function (width) { return active() ? render(this, width, own) : native.call(this, width); };
 				});
 				// Standalone previews have no selection surface. Keep both hooks
 				// inert until both checks succeed; roll back on either failure.
@@ -298,7 +237,7 @@ export function createCodeCardRenderer(deps: CodeCardRendererDependencies): Code
 					disable();
 					return { ok: false, reason: installed ? "incompatible fullscreen selection" : "incompatible Markdown" };
 				}
-				enabled = true;
+				host = ready;
 				return { ok: true };
 			} catch {
 				disable();

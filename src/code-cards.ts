@@ -46,22 +46,9 @@ function codeLanguage(info: string | undefined, body: string): string | null | u
 	return interpreter.startsWith("python") ? "python" : aliases.get(interpreter) ?? interpreter;
 }
 
-// Only SGR is presentation. Cursor movement, OSC, malformed escapes and C1
-// controls must never ride into a terminal row, even if stripAnsi hides them.
-function plainSgr(text: string): string | undefined {
-	let plain = "";
-	let start = 0;
-	for (let i = 0; i < text.length; i++) {
-		if (text.charCodeAt(i) !== 27) continue;
-		plain += text.slice(start, i);
-		const match = /^\x1b\[[0-9;:]*m/.exec(text.slice(i));
-		if (!match) return undefined;
-		i += match[0].length - 1;
-		start = i + 1;
-	}
-	plain += text.slice(start);
-	return safeText(plain) ? plain : undefined;
-}
+// Only SGR is presentation. Every other escape stays in the result, so it can
+// never equal checked source text and ride into a terminal row unnoticed.
+const withoutSgr = (text: string) => text.includes("\x1b") ? text.replace(/\x1b\[[0-9;:]*m/g, "") : text;
 
 /** Pure geometry for a native, already tab-normalized Markdown code token. */
 export function buildCodeCard(input: CodeCardInput): CodeCard | undefined {
@@ -71,8 +58,11 @@ export function buildCodeCard(input: CodeCardInput): CodeCard | undefined {
 		body.length > BUDGET || !safeText(body, true)) return;
 	const language = codeLanguage(input.language, body);
 	if (language === null) return;
-	// Do not catch and retry errors in Pi's highlighter through native fallback.
-	const highlighted = input.highlight(body, language);
+	// Pi highlighted this fence under its own tag while the reply streamed. Ask
+	// for the same entry when that tag names the language by itself. Do not
+	// catch and retry errors in Pi's highlighter through native fallback.
+	const tag = input.language;
+	const highlighted = input.highlight(body, language && tag === shortNames.get(language) ? tag : language);
 	if (!Array.isArray(highlighted) || (highlighted.length + 2) * width > BUDGET) return;
 	try {
 		const outer = width - 2 * paddingX;
@@ -86,7 +76,7 @@ export function buildCodeCard(input: CodeCardInput): CodeCard | undefined {
 		const showLabel = labelWidth > 0 && labelWidth <= outer - 6;
 		const paint = (text: string, style = border): string | undefined => {
 			const styled = style(text);
-			if (typeof styled !== "string" || plainSgr(styled) !== text || metrics.stripAnsi(styled) !== text ||
+			if (typeof styled !== "string" || !safeText(text) || withoutSgr(styled) !== text || metrics.stripAnsi(styled) !== text ||
 				metrics.visibleWidth(styled) !== metrics.visibleWidth(text)) return undefined;
 			return styled;
 		};
@@ -104,10 +94,10 @@ export function buildCodeCard(input: CodeCardInput): CodeCard | undefined {
 		const rows: CodeCardRow[] = [];
 		let output = 0;
 		let work = body.length;
-		const add = (row: string): boolean => {
+		const add = (row: string, measured = false): boolean => {
 			const full = margin + row + margin;
 			output += full.length;
-			if (output > BUDGET || metrics.visibleWidth(full) !== width) return false;
+			if (output > BUDGET || (!measured && metrics.visibleWidth(full) !== width)) return false;
 			lines.push(full);
 			return true;
 		};
@@ -116,20 +106,22 @@ export function buildCodeCard(input: CodeCardInput): CodeCard | undefined {
 		for (let n = 0; n < source.length; n++) {
 			const original = source[n];
 			const hl = highlighted[n];
-			if (typeof hl !== "string" || hl.length > BUDGET || plainSgr(hl) !== original || metrics.stripAnsi(hl) !== original) return undefined;
-			const lineWidth = metrics.visibleWidth(hl);
+			if (typeof hl !== "string" || hl.length > BUDGET || withoutSgr(hl) !== original) return undefined;
+			// Printable ASCII between measured rails needs no ruler: one cell each.
+			const ascii = !/[^\x20-\x7e]/.test(original);
+			const lineWidth = ascii ? original.length : metrics.visibleWidth(hl);
 			if (!Number.isSafeInteger(lineWidth) || lineWidth < 0) return undefined;
 			// Most code fits in one row. Keep the highlighter's exact bytes, including
 			// trailing style resets, and avoid slicing or segmenting the line again.
 			if (lineWidth <= inner) {
 				if (original && !lineWidth) return;
 				rows.push({ start: offset, end: offset + original.length });
-				if (!add(leftRail + hl + " ".repeat(inner - lineWidth) + rightRail)) return;
+				if (!add(leftRail + hl + " ".repeat(inner - lineWidth) + rightRail, ascii)) return;
 				offset += original.length + 1;
 				continue;
 			}
 			if (work + hl.length * Math.ceil(lineWidth / inner) > BUDGET) return;
-			const boundaries = /[^\x20-\x7e]/.test(original) ? new Set<number>([original.length]) : undefined;
+			const boundaries = ascii ? undefined : new Set<number>([original.length]);
 			if (boundaries) for (const part of graphemes.segment(original)) boundaries.add(part.index);
 			let column = 0;
 			let consumed = 0;
@@ -140,8 +132,8 @@ export function buildCodeCard(input: CodeCardInput): CodeCard | undefined {
 				if (work > BUDGET) return undefined;
 				const piece = metrics.sliceByColumn(hl, column, inner, true);
 				if (typeof piece !== "string" || piece.length > BUDGET) return undefined;
-				const plain = plainSgr(piece);
-				if (plain === undefined || metrics.stripAnsi(piece) !== plain || !original.startsWith(plain, consumed)) return undefined;
+				const plain = withoutSgr(piece);
+				if (metrics.stripAnsi(piece) !== plain || !original.startsWith(plain, consumed)) return undefined;
 				const cells = metrics.visibleWidth(piece);
 				if (!Number.isSafeInteger(cells) || cells < 0 || cells > inner ||
 					(consumed < original.length && (plain.length === 0 || cells === 0)) ||

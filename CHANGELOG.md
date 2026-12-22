@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Copy nested lists, lists with blank lines between items and quotations without display wraps, also while a reply is still streaming.
+- Draw code cards and sent prompts with less work: opening or resizing a long session costs about as much as in stock Pi, and finishing a reply no longer highlights `py`, `ts` and other short language names twice. Copy data is built when you copy, not stored for every message.
+
 ## [0.10.0] - 2026-12-22
 
 - Restore clean mouse copies of code cards and sent prompts in Pi 1.11 fullscreen. Its new transcript layout made copies fall back to Pi's text, with borders and display wraps.

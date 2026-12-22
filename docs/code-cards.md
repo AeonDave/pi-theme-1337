@@ -23,16 +23,17 @@ and selection.
   selected code, not decoration. A common space/tab prefix is measured over
   the whole block, not just the highlighted subset. Deeper indentation stays.
   If you select only a header or nothing but decoration, Pi handles the selection.
-- In paragraphs, headings and simple lists (including checkboxes), copy uses
-  visible text, not Markdown delimiters. Real line breaks survive reflow.
+- In paragraphs, headings, quotations and lists (nested, spaced out or with
+  checkboxes), copy uses visible text, not Markdown delimiters. Display wraps
+  rejoin and real line breaks stay, also while a reply is still streaming.
   Selections can span prose, cards and multiple messages. Whole tabs in code
   remain tabs when the source matches; partial tabs copy as selected spaces.
   Line endings are normalized to LF. If a token cannot be aligned with the final
   Markdown, the displayed spaces are safer than guessing where a tab belonged.
 - Pi owns fullscreen selection, scroll coordinates, copy-on-select, clipboard
   transport and feedback. Regular terminal selection and terminal overrides
-  such as Shift-drag bypass this code. Unrecognized layouts, tables and complex
-  nested structures retain Pi's rendered text.
+  such as Shift-drag bypass this code. Tables copy as displayed, and
+  unrecognized layouts retain Pi's rendered text.
 
 ## Copying an unsent prompt
 
@@ -65,23 +66,27 @@ of the redesign remains available. Toggle-off and shutdown restore only methods
 the extension still owns. A later wrapper is left in place; on re-enable, it
 must still forward the probes to the original hooks.
 
-The renderer observes the **final** output of Pi's transformer chain, including
-Mermaid, without running any transformer twice. Block and token capture is
-scoped to one component during a cache miss. Pi reuses unchanged blocks during
-streaming; only a change of eligibility, such as the final update, invalidates
-their layout.
+Painting and copying are separate. `Markdown.render` only draws frames: it
+observes the **final** output of Pi's transformer chain, including Mermaid, and
+shadows `renderBlock` on one component during a cache miss. Pi reuses unchanged
+blocks during streaming. The final update redraws complete fences only, with
+the highlighting Pi already produced. Warm frames come from Pi's own cache.
 
 For sent prompts, `user-card.ts` replaces Pi's two blank padding rows with
 the top and bottom edges. The renderer reserves two columns on each side so
 Pi wraps the body itself. The narrower text may wrap sooner. Only a confirmed
-user message gets the frame. The adapter caches the displayed rows and copy
-offsets together, keyed by component and native render result, without editing
-Pi's returned arrays. Narrow windows and inline image payloads stay unframed.
+user message gets the frame. The framed rows replace the component's cached
+lines; Pi's returned array is not edited. Narrow windows and inline image
+payloads stay unframed.
 
-Pi's token and block caches are weak. The selection handler uses the current
-scroll layout and the row map saved at paint time, not the weak caches or a
-search for matching text. It slices styled rows with Pi's own column helper
-before removing ANSI, so adjacent styled Unicode runs keep their boundaries.
+No copy data is kept for messages on screen. When a gesture copies text, each
+selected message is laid out once more in a separate component at the same
+width, and every block is aligned with its own unwrapped text. The result must
+match the painted rows. A message that does not match copies Pi's own text,
+without affecting the others in the selection. This
+runs the transformers once more, as every resize does. The handler slices
+styled rows with Pi's own column helper before removing ANSI, so adjacent
+styled Unicode runs keep their boundaries.
 For transcript copies, Pi's native result is authoritative. If the selected cells
 do not reproduce that result, the layout cannot be verified, the selection
 is not a continuous span or the cleaned selection would be empty, the adapter

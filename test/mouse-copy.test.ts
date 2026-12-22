@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { AssistantMessageComponent, UserMessageComponent, initTheme, getMarkdownTheme, InteractiveMode, type ExtensionAPI, type ExtensionContext, type MarkdownTransformer } from "@earendil-works/pi-coding-agent";
-import { Box, Container, Markdown, TuiAltScreen, stripTerminalSequences, visibleWidth, type MarkdownTheme, type Terminal } from "@earendil-works/pi-tui";
+import { Box, Container, Markdown, TuiAltScreen, stripTerminalSequences, visibleWidth, type Component, type MarkdownTheme, type Terminal } from "@earendil-works/pi-tui";
 import { KeybindingsManager } from "../node_modules/@earendil-works/pi-coding-agent/dist/core/keybindings.js";
 import { createChatViewport } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/chat-viewport.js";
 import { getEditorTheme, loadThemeFromPath, theme } from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
@@ -103,6 +103,7 @@ function setup(cwd: string, options: Options) {
 		copySelection: async text => { copies.push(text); return true; },
 	});
 	const reference = createInteractiveTuiReference(() => tui);
+	const transforms = { count: 0 };
 	const transformers: MarkdownTransformer[] = [];
 	const handlers = new Map<string, Handler>();
 	const commands = new Map<string, CommandHandler>();
@@ -174,8 +175,9 @@ function setup(cwd: string, options: Options) {
 		return markdownSlots[0].markdown;
 	}
 	tui.start();
+	transformers.push(text => { transforms.count++; return text; });
 	return {
-		screen,
+		screen, transforms,
 		async activate() {
 			await emit("session_start");
 			assert.ok(footer, "the active footer factory must bind this real TUI");
@@ -223,9 +225,9 @@ function setup(cwd: string, options: Options) {
 			assistant.updateContent({ ...message, content: [{ type: "text", text }] }, streaming);
 			return screen();
 		},
-		appendBox() {
-			const box = new Box(1, 1);
-			box.addChild({ render: () => ["tool output"], invalidate() {} });
+		appendBox(child: Component = { render: () => ["tool output"], invalidate() {} }, paddingY = 1) {
+			const box = new Box(1, paddingY);
+			box.addChild(child);
 			chat.addChild(box);
 			return screen();
 		},
@@ -384,6 +386,67 @@ test("Pi user prose and list continuations are not physical terminal rows", asyn
 		await fixture.drag(point(user, "First", "left-edge"), point(user, "here.", "end"), line);
 	});
 });
+
+const long = "is a sentence with enough words to need several rows here";
+for (const [name, text, expected] of [
+	["a loose numbered list", `1. **First**: ${long}.\n\n2. Second ${long}.`, `1. First: ${long}.\n\n2. Second ${long}.`],
+	["loose checkboxes", `- [x] Done ${long}.\n\n- [ ] Next ${long}.`, `- [x] Done ${long}.\n\n- [ ] Next ${long}.`],
+	["a nested list", `- Parent ${long}.\n  - Child ${long}.`, `- Parent ${long}.\n    - Child ${long}.`],
+	["an item with code", `1. Run ${long}:\n\n   \`\`\`sh\n   npm test\n   \`\`\``, `1. Run ${long}:\n\n   \`\`\`sh\n     npm test\n   \`\`\``],
+	["a quotation", `> Quoted │ ${long}.`, `│ Quoted │ ${long}.`],
+	["a paragraph that starts with a rail", `│ literal ${long} │ end.`, `│ literal ${long} │ end.`],
+] as const) {
+	test(`display wraps never become line breaks in the copy: ${name}`, () => withTheme(async fixture => {
+		await fixture.activate();
+		fixture.resize(36);
+		for (const show of [() => fixture.replace(text), () => fixture.user(text, 1)]) {
+			const lines = show();
+			const first = lines.findIndex(line => line.includes(expected.slice(0, 6)));
+			const last = lines.findLastIndex(line => /[\w`.]/.test(line));
+			assert.ok(first >= 0 && last - first >= 2, "must actually wrap");
+			await fixture.drag({ x: 0, y: first }, { x: 35, y: last }, expected);
+		}
+	}));
+}
+
+test("a reply still streaming copies without display wraps too", () => withTheme(async fixture => {
+	await fixture.activate();
+	fixture.resize(36);
+	const text = `- Item ${long}.\n\n\`\`\`txt\nunfinished`;
+	const lines = fixture.replace(text, true);
+	assert.ok(!lines.some(line => line.includes("╭─ txt")), "no card before the fence is final");
+	await fixture.drag(point(lines, "- Item", "left-edge"), point(lines, "unfinished", "end"), `- Item ${long}.\n\n\`\`\`txt\n  unfinished`);
+}));
+
+test("a fence too large for a card does not cost its message the clean copy", () => withTheme(async fixture => {
+	await fixture.activate();
+	fixture.resize(36);
+	// Highlighting multiplies the bytes, so only the painted fence is over budget.
+	const json = "[" + Array.from({ length: 700 }, (_, i) => i % 10).join(",") + "]";
+	const lines = fixture.replace(`Intro ${long}.\n\n\`\`\`json\n${json}\n\`\`\`\n\nOutro ${long}.`);
+	assert.ok(!lines.some(line => line.includes("╭─ json")), "Pi's own fence");
+	await fixture.drag(point(lines, "Outro", "left-edge"), point(lines, "here.", "end"), `Outro ${long}.`);
+}, { realTheme: true }));
+
+test("Markdown inside another extension's padded box does not cost a card its clean copy", () => withTheme(async fixture => {
+	await fixture.activate();
+	fixture.replace("```txt\nstart\nend\n```");
+	const lines = fixture.appendBox(new Markdown("tool **output**", 0, 0, markdownTheme), 0);
+	await fixture.drag(point(lines, "start"), point(lines, "tool output", "end"), "start\nend\n tool output");
+}));
+
+test("the copy map is built for a gesture, never for a paint", () => withTheme(async fixture => {
+	const runs = fixture.transforms;
+	await fixture.activate();
+	const lines = fixture.replace("Some prose here.\n\n```txt\nfirst\nsecond\n```");
+	const painted = runs.count;
+	for (let i = 0; i < 10; i++) fixture.screen();
+	assert.equal(runs.count, painted, "warm frames do no work");
+	await fixture.drag(point(lines, "first"), point(lines, "second", "end"), "first\nsecond");
+	assert.ok(runs.count > painted, "the selected message is laid out again off screen");
+	// Row 0 shows Pi's own "Copied!" notice.
+	assert.deepEqual(fixture.screen().slice(1, 8), lines.slice(1, 8), "and the painted one is untouched");
+}));
 
 for (const padding of [0, 1, 2]) {
 	test(`sent prompt: just > and clean copy across resize and replies (padding ${padding})`, () => withTheme(async fixture => {
@@ -774,12 +837,11 @@ if (global.gc) test("real GC between paint and repeated drags", async () => {
 	});
 });
 
-test("a mixed selection trims only the selected cells of an unmapped quotation", () => withTheme(async fixture => {
+test("a mixed selection copies only the selected cells of a quotation", () => withTheme(async fixture => {
 	await fixture.activate();
 	const lines = fixture.replace("```txt\nkeep  \n```\n\n> alpha beta");
 	const from = point(lines, "keep"), to = point(lines, "alpha ", "end");
-	const quote = lines[to.y].slice(0, to.x).trimEnd();
-	await fixture.drag(from, to, "keep  \n\n" + quote);
+	await fixture.drag(from, to, "keep  \n\n│ alpha ");
 }));
 
 test("the two adapters are already detached when another UI slot is reset", async () => {

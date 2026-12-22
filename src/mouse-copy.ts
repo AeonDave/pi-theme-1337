@@ -13,10 +13,6 @@ type Component = {
 	[DRAFT_SELECTION]?(): Snapshot | undefined;
 	children?: readonly Component[];
 	childLines?: ChildLines;
-	cachedLines?: readonly string[];
-	cachedWidth?: number;
-	cachedText?: string;
-	text?: string;
 };
 type Box = {
 	component: Component; rect: { x: number; y: number; width: number; height: number }; children: readonly Box[];
@@ -70,36 +66,35 @@ function transcriptRows(screen: Screen, snapshot: SnapshotReader, bounds: Bounds
 	// Compose just the selected range. A spacer between replies, or an
 	// unrelated tool row, must not make adjacent cards fall back to cell copy.
 	const rows: CopyRow[] = new Array(last - first + 1);
-	function visit(node: Component, base: number, height: number, layout = node.childLines): boolean {
-		const saved = snapshot(node);
-		if (saved) {
-			const { native, view: map } = saved;
-			if (native !== node.cachedLines || map.width !== width || map.width !== node.cachedWidth ||
-				node.text !== node.cachedText || map.lines.length !== height) return false;
+	// Anything whose current rows cannot be verified stays opaque: that part of
+	// the selection copies Pi's own cells, and the rest of it is not affected.
+	function visit(node: Component, base: number, height: number, layout = node.childLines): void {
+		const map = snapshot(node);
+		if (map) {
+			if (map.width !== width || map.lines.length !== height) return;
 			const low = Math.max(first, base), high = Math.min(last, base + height - 1);
 			// Pi adds zero-width OSC 133 zones to both message types.
 			for (let i = low; i <= high; i++) {
 				const current = lines![i], painted = map.lines[i - base];
-				if (current !== painted && current.replace(/^(?:\x1b\]133;[ABC]\x07)+/, "") !== painted) return false;
+				if (current !== painted && current.replace(/^(?:\x1b\]133;[ABC]\x07)+/, "") !== painted) return;
 			}
 			for (let i = low; i <= high; i++) rows[i - first] = map.rows[i - base];
-			return true;
+			return;
 		}
 		const children = node.children;
-		// Leaves and padded boxes are opaque; use their native cells.
-		if (!layout || !children || layout.height !== height) return true;
-		if (layout.children.length !== children.length || layout.entries.length !== children.length) return false;
+		if (!layout || !children || layout.height !== height ||
+			layout.children.length !== children.length || layout.entries.length !== children.length) return;
 		for (let i = 0; i < layout.entries.length && base <= last; i++) {
-			if (layout.children[i] !== children[i]) return false;
+			if (layout.children[i] !== children[i]) return;
 			const entry = layout.entries[i];
 			const nested = entry.kind === "nested" ? entry.childLines : undefined;
 			const count = entry.kind === "nested" ? entry.childLines.height : entry.lines.length;
-			if (count && base + count > first && !visit(layout.children[i], base, count, nested)) return false;
+			if (count && base + count > first) visit(layout.children[i], base, count, nested);
 			base += count;
 		}
-		return true;
 	}
-	if (visit(component, 0, lines.length) && rows.some(Boolean)) return { lines, rows };
+	visit(component, 0, lines.length);
+	if (rows.some(Boolean)) return { lines, rows };
 }
 
 // Unlike the scrollable transcript, Pi selects the input in screen coordinates.
@@ -149,7 +144,8 @@ function extract(screen: Screen, snapshot: SnapshotReader, metrics: CodeCardMetr
 		if (!Number.isSafeInteger(cols.start) || !Number.isSafeInteger(cols.end) ||
 			cols.start < 0 || cols.end < cols.start || cols.end > cells ||
 			(i > 0 && cols.start !== 0) || (i < rows.length - 1 && cols.end !== cells)) return;
-		const selected = metrics.stripAnsi(metrics.sliceByColumn(line, cols.start, cols.end - cols.start, true));
+		const whole = cols.start === 0 && cols.end === cells;
+		const selected = metrics.stripAnsi(whole ? line : metrics.sliceByColumn(line, cols.start, cols.end - cols.start, true));
 		const text = selected.trimEnd();
 		if (i && native[at++] !== "\n") return;
 		if (!native.startsWith(text, at)) return;
@@ -170,7 +166,8 @@ function extract(screen: Screen, snapshot: SnapshotReader, metrics: CodeCardMetr
 	return bounds.start.scrollView && text === "" ? undefined : text;
 }
 
-type SnapshotReader = (component: object) => { native: readonly string[]; view: Snapshot } | undefined;
+/** Lays one selected message out again. Called for a copy, never for a frame. */
+type SnapshotReader = (component: object) => Snapshot | undefined;
 
 export function createMouseCopy(metrics: CodeCardMetrics, current: () => unknown, snapshot: SnapshotReader) {
 	const hook = methodHook<Screen, [], string | undefined>();

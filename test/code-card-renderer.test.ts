@@ -316,6 +316,23 @@ test("stream deltas reuse completed paragraphs, then finalize unchanged fences w
 	} finally { cards.dispose(); }
 });
 
+test("finishing a reply reuses the streamed highlighting, also for a short language name", () => {
+	for (const info of ["py", "ts", "python", "yml"]) {
+		let highlights = 0;
+		const cards = createCodeCardRenderer({ Markdown, metrics, isActive: () => true });
+		try {
+			assert.ok(cards.enable(style).ok);
+			const component = new AssistantMessageComponent(undefined, false, theme(body => { highlights++; return body.split("\n"); }), "", 1, [cards.observe]);
+			const text = "```" + info + "\na = 1\n```\n\nDone.";
+			component.updateContent(message(text)!, true);
+			rows(component);
+			component.updateContent(message(text)!, false);
+			assert.ok(rows(component).some(line => line.includes("╭─ ")));
+			assert.equal(highlights, 1, info);
+		} finally { cards.dispose(); }
+	}
+});
+
 test("transformers run only once, and only the final transformed text is rendered", () => {
 	const cards = createCodeCardRenderer({ Markdown, metrics, isActive: () => true });
 	try {
@@ -340,18 +357,18 @@ test("cards use the declared language without metadata, or a clear interpreter s
 	const cards = createCodeCardRenderer({ Markdown, metrics, isActive: () => true });
 	try {
 		cards.enable(style);
-		for (const [info, code, label] of [
+		for (const [info, code, label, asked = label] of [
 			["py title=demo", "print(2)", "python"],
 			["bash linenums", "echo ok", "bash"],
 			["", "#!/usr/bin/env python3\nprint(2)", "python"],
 			["", "#!/bin/bash\necho ok", "bash"],
-			["ts", "const a = 1", "typescript"],
+			["ts", "const a = 1", "typescript", "ts"], // the tag Pi highlighted while streaming
 			["", "unknown", "code"],
 		]) {
 			const mdTheme = theme((body, lang) => { languages.push(lang); return body.split("\n"); });
 			const component = new AssistantMessageComponent(message("```" + info + "\n" + code + "\n```"), false, mdTheme, "", 1, [cards.observe]);
 			assert.ok(rows(component).some(line => line.includes("╭─ " + label + " ")), info || code);
-			assert.equal(languages.at(-1), label === "code" ? undefined : label);
+			assert.equal(languages.at(-1), label === "code" ? undefined : asked);
 		}
 	} finally { cards.dispose(); }
 });

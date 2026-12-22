@@ -170,52 +170,40 @@ export function cardCopyRows(layout: CodeCardLayout, original: string): CopyRow[
 	return rows;
 }
 
-/** Match the host's actual wrapped rows to its pre-wrap, already formatted
- * text. This preserves inline styles' visible text, not Markdown delimiters.
- * Pi can consume spaces at a break; recover them from the logical line. */
-export function proseCopyRows(logical: readonly string[], painted: readonly string[], padding: number, metrics: CodeCardMetrics, tasks?: readonly boolean[]): CopyRow[] | undefined {
-	if (tasks && tasks.length !== logical.length) return;
+/** Align Pi's wrapped rows with the same block laid out without a width limit.
+ * Both show the same markers and visible text, not Markdown delimiters. A wrap
+ * only drops spaces and repeats the block's prefix: indentation, quote rails. */
+export function proseCopyRows(logical: readonly string[], painted: readonly string[], padding: number, metrics: CodeCardMetrics): CopyRow[] | undefined {
 	const rows: CopyRow[] = [];
-	for (const [index, styled] of logical.entries()) {
-		// Only the token knows whether "[x]" is a checkbox or literal text.
-		// Continuation indentation is the width of Pi's marker, not the item's.
-		let marker = "";
-		if (tasks) {
-			const prefix = metrics.stripAnsi(painted[rows.length] ?? "").slice(padding);
-			const bullet = /^(?:[-+*]|\d+[.)]) /.exec(prefix)?.[0];
-			if (!bullet) return;
-			marker = bullet;
-			if (tasks[index]) {
-				const checkbox = /^\[[ xX]\] /.exec(prefix.slice(bullet.length))?.[0];
-				if (!checkbox) return;
-				marker += checkbox;
-			}
-		}
-		let left = padding;
-		for (const text of (marker + metrics.stripAnsi(styled)).split(/\r\n?|\n/)) {
-			const line: Line = { text, indent: 0 };
-			let cursor = 0;
-			const end = text.trimEnd().length;
-			do {
-				const rendered = painted[rows.length];
-				if (rendered === undefined) return;
-				const plain = metrics.stripAnsi(rendered);
-				if (!plain.startsWith(" ".repeat(left))) return;
-				const piece = plain.slice(left).trimEnd();
-				// Pi can emit an empty, style-only row just before a long word.
-				// It occupies a screen row but consumes no characters of that word.
-				if (!text.startsWith(piece, cursor)) {
-					while (cursor < end && /\s/.test(text[cursor])) cursor++;
+	for (const styled of logical) for (const text of metrics.stripAnsi(styled).split(/\r\n?|\n/)) {
+		const line: Line = { text, indent: 0 };
+		const end = text.trimEnd().length;
+		const first = rows.length;
+		let cursor = 0;
+		do {
+			if (rows.length === painted.length) return;
+			const plain = metrics.stripAnsi(painted[rows.length]).trimEnd();
+			let left = padding;
+			if (rows.length > first) {
+				while (text[cursor] === " ") cursor++;
+				// A literal rail belongs to the text. Take one for decoration only
+				// when the text does not continue with it. An empty, style-only
+				// row can precede a long word and consumes nothing.
+				for (left = indentOf(plain, 0); !text.startsWith(plain.slice(left), cursor); left = indentOf(plain, left + 1)) {
+					if (plain[left] !== "│") return;
 				}
-				if (!text.startsWith(piece, cursor)) return;
-				const start = cursor;
-				cursor += piece.length;
-				rows.push({ line, start, end: cursor, left });
-				left = padding + marker.length;
-			} while (cursor < end);
-		}
+			} else if (!text.startsWith(plain.slice(padding)) || plain.slice(0, padding).trim()) return;
+			const start = cursor;
+			cursor += Math.max(0, plain.length - left);
+			rows.push({ line, start, end: cursor, left });
+		} while (cursor < end);
 	}
 	return rows.length === painted.length ? rows : undefined;
+}
+
+function indentOf(text: string, at: number): number {
+	while (text[at] === " ") at++;
+	return at;
 }
 
 // Keep whole tabs as tabs; a gesture ending inside one selects just its cells.
