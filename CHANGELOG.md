@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.11.0] - 2026-12-23
 
 - Show `no matches` when a single `rg` or `grep` shell command finds nothing, instead of a red failure. The run summary no longer counts it as failed. Real search errors stay red.
 - Start shell rows at the command: `cd web && npm test` reads `npm test · in web`. Expand the row for the full command.
