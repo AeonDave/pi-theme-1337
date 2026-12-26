@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.12.0] - 2026-12-26
 
 - Align with Pi 1.12.0.
 - Click the path in a read, edit, write or list row to open the file, in terminals that support links. Pi's own rows do this; the compact rows had lost it.
