@@ -175,7 +175,7 @@ export const RAIL_END = "\x1b_1337:rail\x07";
 
 /** Align Pi's wrapped rows with the same block laid out without a width limit.
  * Both show the same markers and visible text, not Markdown delimiters. A wrap
- * only drops spaces and repeats the block's prefix: indentation, quote rails. */
+ * only drops whitespace and repeats the block's prefix: indentation, quote rails. */
 export function proseCopyRows(logical: readonly string[], painted: readonly string[], padding: number, metrics: CodeCardMetrics): CopyRow[] | undefined {
 	const rows: CopyRow[] = [];
 	for (const styled of logical) for (const text of metrics.stripAnsi(styled).split(/\r\n?|\n/)) {
@@ -188,12 +188,14 @@ export function proseCopyRows(logical: readonly string[], painted: readonly stri
 			const plain = metrics.stripAnsi(painted[rows.length]).trimEnd();
 			let left = padding;
 			if (rows.length > first) {
-				while (text[cursor] === " ") cursor++;
 				// Only marked rails are decoration; any other belongs to the text.
 				// An empty, style-only row can precede a long word and consumes nothing.
 				const mark = painted[rows.length].lastIndexOf(RAIL_END);
 				left = indentOf(plain, mark < 0 ? 0 : metrics.stripAnsi(painted[rows.length].slice(0, mark)).length);
-				if (!text.startsWith(plain.slice(left), cursor)) return;
+				// The wrap dropped whitespace up to where this row starts, which may be whitespace too.
+				const row = plain.slice(left);
+				while (cursor < end && /\s/.test(text[cursor]) && !text.startsWith(row, cursor)) cursor++;
+				if (!text.startsWith(row, cursor)) return;
 			} else if (!text.startsWith(plain.slice(padding)) || plain.slice(0, padding).trim()) return;
 			const start = cursor;
 			cursor += Math.max(0, plain.length - left);

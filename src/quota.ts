@@ -7,7 +7,7 @@
  * timer and reads no clock: time is injected, and every exported function is
  * total — no input makes one throw.
  *
- * Three observations feed one state, kept per provider:
+ * Three observations of rate windows feed one state, kept per provider:
  *
  *   - response headers (`after_provider_response`), in one of two vocabularies
  *     chosen by the model's api and read by exact name: Anthropic's
@@ -18,6 +18,9 @@
  *     which carries the same figures as JSON numbers;
  *   - an assistant message that ended in a usage-limit error (`message_end`),
  *     the only signal some routes give.
+ *
+ * Radius reports no window but which credits paid for a response; that label
+ * takes the same slot, as Pi's own footer shows it.
  *
  * Headers, events and error text are foreign. Nothing read from one is ever
  * returned as text: values are matched against strict numeric patterns (or
@@ -69,9 +72,14 @@ export interface QuotaAccount {
 	readonly limited: boolean;
 }
 
+/** Pi's own footer words for Radius's membership and pay-as-you-go credits. */
+export type CreditLabel = "sub" | "payg";
+
 /** One account per provider, so a model switch away and back finds its figures again. */
 export interface QuotaState {
 	readonly accounts: readonly QuotaAccount[];
+	/** What paid for the session's latest successful response, when Radius gave it. */
+	readonly credits?: { readonly provider: string; readonly model: string; readonly label: CreditLabel };
 }
 
 export const EMPTY_QUOTA: QuotaState = { accounts: [] };
@@ -82,6 +90,8 @@ export interface QuotaResponse {
 	readonly headers: unknown;
 	readonly api?: string;
 	readonly provider?: string;
+	/** The model id; only Radius credits are kept per model. */
+	readonly model?: string;
 }
 
 /** The slice of a raw provider stream event the reducer needs. */
@@ -120,6 +130,8 @@ export interface QuotaView {
 	readonly one: string;
 	/** Limit form, "limit"; "" unless the limit is reached. It replaces the windows. */
 	readonly limit: string;
+	/** The Radius credits paying for the current model; absent for every other provider. */
+	readonly credits?: CreditLabel;
 }
 
 /** Past this age a figure is `aged`, and a window with no known reset is dropped. */
@@ -131,6 +143,7 @@ export function quotaReport(view: QuotaView | undefined, chatGPTSignIn: boolean)
 	const link = chatGPTSignIn ? "\nCheck ChatGPT usage: https://chatgpt.com/settings/usage" : "";
 	try {
 		if (view?.limited) return "Usage limit reached." + link;
+		if (view?.credits) return `Paid with Radius ${view.credits === "sub" ? "membership" : "pay-as-you-go"} credits.`;
 		if (!view?.windows.length) return unavailable + link;
 		return view.windows.map(({ label, percent, aged }) =>
 			`${label} ${percent}% used · ${100 - percent}% remaining${aged ? " (stale)" : ""}`
@@ -141,10 +154,14 @@ export function quotaReport(view: QuotaView | undefined, chatGPTSignIn: boolean)
 }
 
 /** Joins the windows of the two-window form; the status row's own item separator. */
-export const QUOTA_SEPARATOR = " · ";
+const QUOTA_SEPARATOR = " · ";
 
 /** What the row prints in place of the windows once the limit is reached. */
-export const QUOTA_LIMIT_TEXT = "limit";
+const QUOTA_LIMIT_TEXT = "limit";
+
+/** The api Radius speaks, and the header naming the credits a response was paid with. */
+const RADIUS_API = "pi-messages";
+const RADIUS_CREDITS = "x-radius-credit-pool";
 
 /** The api whose raw stream carries `codex.rate_limits` events. */
 export const CODEX_STREAM_API = "openai-codex-responses";
@@ -434,7 +451,7 @@ function accountOf(state: QuotaState | undefined, provider: string | undefined):
 function withAccount(state: QuotaState | undefined, provider: string, account: QuotaAccount | undefined): QuotaState {
 	const others = (state?.accounts ?? []).filter((kept) => kept.provider !== provider);
 	const accounts = account ? [...others, account] : others;
-	return { accounts: accounts.slice(Math.max(0, accounts.length - MAX_ACCOUNTS)) };
+	return { ...state, accounts: accounts.slice(Math.max(0, accounts.length - MAX_ACCOUNTS)) };
 }
 
 /**
@@ -465,6 +482,15 @@ function withSnapshot(state: QuotaState | undefined, provider: string, snapshot:
 	});
 }
 
+/** Only the latest successful response counts, as in Pi's footer: one that names no credits, from any provider, clears them. */
+function withCredits(state: QuotaState, provider: string, { api, headers, model }: QuotaResponse): QuotaState {
+	const record = api === RADIUS_API ? plainObject(headers) : undefined;
+	const pool = record && own(record, RADIUS_CREDITS);
+	const label = pool === "plan" ? "sub" : pool === "payg" ? "payg" : undefined;
+	if (label && typeof model === "string" && model) return { ...state, credits: { provider, model, label } };
+	return state.credits ? { accounts: state.accounts } : state;
+}
+
 /**
  * Fold one provider response into the state.
  *
@@ -481,13 +507,15 @@ export function nextQuota(state: QuotaState | undefined, response: QuotaResponse
 		const provider = providerOf(response.provider);
 		if (provider === undefined) return before;
 		const { status } = response;
+		const succeeded = typeof status === "number" && status >= 200 && status < 300;
+		const known = succeeded ? withCredits(before, provider, response) : before;
 		const { snapshot, present } = readHeaders(response.headers, response.api, nowMs);
-		if (snapshot) return withSnapshot(before, provider, snapshot, nowMs);
-		if (typeof status !== "number" || !(status >= 200 && status < 300) || present) return before;
-		const account = accountOf(before, provider);
-		if (!account) return before;
+		if (snapshot) return withSnapshot(known, provider, snapshot, nowMs);
+		if (!succeeded || present) return known;
+		const account = accountOf(known, provider);
+		if (!account) return known;
 		const misses = account.misses + 1;
-		return withAccount(before, provider, misses >= MISSES_TO_CLEAR ? undefined : { ...account, misses });
+		return withAccount(known, provider, misses >= MISSES_TO_CLEAR ? undefined : { ...account, misses });
 	} catch {
 		return before;
 	}
@@ -563,13 +591,15 @@ export function nextQuotaMessage(state: QuotaState | undefined, message: unknown
  */
 export function quotaView(
 	state: QuotaState | undefined,
-	current: { readonly provider?: string; readonly api?: string },
+	current: { readonly provider?: string; readonly api?: string; readonly model?: string },
 	nowMs: number,
 ): QuotaView | undefined {
 	try {
-		const account = accountOf(state, providerOf(current.provider));
-		if (!account) return undefined;
-		const live = account.family !== undefined && quotaFamily(current.api) === account.family
+		const provider = providerOf(current.provider);
+		const account = accountOf(state, provider);
+		const paid = current.api === RADIUS_API ? state?.credits : undefined;
+		const credits = paid && paid.provider === provider && paid.model === current.model ? paid.label : undefined;
+		const live = account?.family !== undefined && quotaFamily(current.api) === account.family
 			? account.windows.filter((window) => alive(window, nowMs)).slice(0, MAX_WINDOWS) : [];
 		const windows: QuotaViewWindow[] = live.map(({ label, percent, seenAtMs }) => {
 			const age = nowMs - seenAtMs;
@@ -578,8 +608,8 @@ export function quotaView(
 		let binding = windows[0];
 		// `>=` over a shortest-first list: a tie goes to the longer window, the one that takes longer to clear.
 		for (const window of windows) if (binding && window.percent >= binding.percent) binding = window;
-		const { limited } = account;
-		if (!binding && !limited) return undefined;
+		const limited = account?.limited ?? false;
+		if (!binding && !limited && !credits) return undefined;
 		return {
 			windows,
 			...(binding ? { binding } : {}),
@@ -589,6 +619,7 @@ export function quotaView(
 			two: !limited && windows.length === 2 ? windows.map((window) => window.text).join(QUOTA_SEPARATOR) : "",
 			one: !limited && binding ? binding.text : "",
 			limit: limited ? QUOTA_LIMIT_TEXT : "",
+			...(credits ? { credits } : {}),
 		};
 	} catch {
 		return undefined;

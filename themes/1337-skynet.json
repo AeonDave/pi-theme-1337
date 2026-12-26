@@ -15,7 +15,7 @@
     "quiet": "#ffc2c0",
     "dim": "#ed929a",
     "userBg": "#2d0a0f",
-    "okBg": "#310b0e",
+    "okBg": "#2c0f0a",
     "errBg": "#3b0b12",
     "diff": "#fff1ed",
     "syn1": "#ff6974",
@@ -23,8 +23,6 @@
     "syn3": "#ff9fa2",
     "syn4": "#ee858e",
     "syn5": "#ff858e",
-    "syn6": "#ffd1cc",
-    "syn7": "#eb9ba1",
     "think1": "#ff8f96",
     "think2": "#ffa1a5",
     "think3": "#ffb3b4",
@@ -76,10 +74,10 @@
     "syntaxKeyword": "accent",
     "syntaxFunction": "halo",
     "syntaxVariable": "body",
-    "syntaxString": "syn1",
+    "syntaxString": "syn3",
     "syntaxNumber": "warning",
     "syntaxType": "syn2",
-    "syntaxOperator": "syn3",
+    "syntaxOperator": "syn5",
     "syntaxPunctuation": "syn4",
     "thinkingOff": "think1",
     "thinkingMinimal": "think2",
@@ -92,8 +90,8 @@
   },
   "export": {
     "pageBg": "#0c0304",
-    "cardBg": "#241216",
-    "infoBg": "#3a2025"
+    "cardBg": "#25070a",
+    "infoBg": "#451016"
   },
   "appearance": "dark"
 }

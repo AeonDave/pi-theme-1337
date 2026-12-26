@@ -2,7 +2,7 @@
  * Pure parsing/selection for the theme-driven avatar.
  *
  * These palettes are themes *for* pi-1337, so a theme file may carry a
- * `pi1337.avatar` — a small mascot shown in a widget above the editor that
+ * `pi1337.avatar` — a small mascot shown in a widget below the editor that
  * reacts to the agent (e.g. a Fallout Vault-Boy: thumbs-up while the model is
  * answering, thumbs-down when idle). A frame is either a PNG (`{ image }`,
  * rendered via the terminal image protocol) or ASCII (`{ lines }`, for terminals

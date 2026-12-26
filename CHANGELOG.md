@@ -1,5 +1,23 @@
 # Changelog
 
+## [Unreleased]
+
+- Align with Pi 1.12.0.
+- Click the path in a read, edit, write or list row to open the file, in terminals that support links. Pi's own rows do this; the compact rows had lost it.
+- Recall earlier prompts with Up after `/resume`, `/reload` or turning the redesign back on. The framed editor used to start with an empty history.
+- Leave a `light/dark` theme pair alone. Turning the redesign on used to replace it in Pi's settings for good. Name a palette inside the pair to use it, for example `light/1337-ice`.
+- Show `powershell` calls like `bash` ones: the command in the title and in the status row, the timeout and the line count.
+- Show which credits pay for a Radius model, `sub` or `payg`, in the quota's place and in `/theme-1337 quota`.
+- Keep a failed call visible when a provider reuses the ID of an earlier read. Rows rebuilt after a compaction no longer show the count of files that are gone.
+- Do not crash on a tool result whose text block has no text.
+- Count files by their real path in the run summary and in folded rows: `src/../src/a.ts` is `src/a.ts`, and names that differ by a Unicode space stay apart.
+- Copy a paragraph without an extra line break where it wraps at a non-breaking space.
+- Add usage recorded between runs, such as Pi's cache warming, to the session cost.
+- Tell apart colors that looked alike: the `max` thinking level, strings in code, success and added lines, and the success and error boxes. Thirteen palettes change slightly.
+- Repaint the tint and avatar when you edit the active theme file.
+- Ignore a misspelled `background` value instead of tinting the terminal. `PI_1337_DISABLE=off` now overrides `"disable": true`, and `~` in `PI_CODING_AGENT_DIR` is read as Pi reads it.
+- Say which file could not be saved and why, and when `Alt+C` could not copy.
+
 ## [0.11.0] - 2026-12-23
 
 - Show `no matches` when a single `rg` or `grep` shell command finds nothing, instead of a red failure. The run summary no longer counts it as failed. Real search errors stay red.

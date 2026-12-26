@@ -266,23 +266,48 @@ test("selected generic fallback is memoized across unchanged redraws", () => {
 	assert.match(stripAnsi(switched.render(70).join("\n")), /new partial output/);
 });
 
+test("generic fallback names an image without a type, as Pi does", () => {
+	const switched = row(createSwitchableToolView({}, undefined, () => false, dependencies));
+	switched.updateResult({ ...result(), content: [{ type: "image" }] } as unknown as ReturnType<typeof result>);
+	assert.match(stripAnsi(switched.render(100).join("\n")), /\[image: image\/unknown\]/);
+});
+
+test("generic fallback treats missing and non-string text as empty", () => {
+	const switched = row(createSwitchableToolView({}, undefined, () => false, dependencies));
+	for (const block of [{ type: "text" }, { type: "text", text: 42 }]) {
+		switched.updateResult({ ...result(), content: [block, ...result("kept").content] } as ReturnType<typeof result>);
+		for (const expanded of [false, true]) {
+			switched.setExpanded(expanded);
+			const text = stripAnsi(switched.render(100).join("\n"));
+			assert.match(text, /kept/);
+			assert.doesNotMatch(text, /undefined|42/);
+		}
+	}
+});
+
 test("collapsed fallback scans omitted lines without slicing them", () => {
 	let slices = 0;
 	const source = Array.from({ length: 1000 }, (_, index) => `line ${index}`).join("\n");
-	const trackedText = {
-		indexOf: source.indexOf.bind(source),
-		slice(start: number, end?: number) { slices++; return source.slice(start, end); },
-	} as unknown as string;
 	const switched = row(createSwitchableToolView({}, undefined, () => false, dependencies));
-	switched.updateResult({ ...result(), content: [{ type: "text", text: trackedText }] });
-	const collapsed = stripAnsi(switched.render(120).join("\n"));
+	switched.updateResult(result(source));
+	const render = () => {
+		const slice = String.prototype.slice;
+		try {
+			String.prototype.slice = function (start, end) {
+				if (this.valueOf() === source) slices++;
+				return slice.call(this, start, end);
+			};
+			return stripAnsi(switched.render(120).join("\n"));
+		} finally { String.prototype.slice = slice; }
+	};
+	const collapsed = render();
 	assert.match(collapsed, /line 9/);
 	assert.doesNotMatch(collapsed, /line 10/);
 	assert.match(collapsed, /990 more lines/);
 	assert.equal(slices, 10, "only the ten visible preview lines should be sliced and sanitized");
 
 	switched.setExpanded(true);
-	const expanded = stripAnsi(switched.render(120).join("\n"));
+	const expanded = render();
 	assert.match(expanded, /line 999/);
 	assert.equal(slices, 1010, "expanded output slices all lines");
 });
@@ -337,7 +362,9 @@ test("generic image placeholder appears without capabilities, and disappears onl
 });
 
 function readRow(renderers: ToolRenderers | undefined, id: string, args: Record<string, unknown> = { path: `${id}.ts` }) {
-	return new ToolExecutionComponent("read", id, args, { outputPad: 2 }, renderers, ui, process.cwd());
+	const component = new ToolExecutionComponent("read", id, args, { outputPad: 2 }, renderers, ui, process.cwd());
+	component.markExecutionStarted();
+	return component;
 }
 const leftClick = {
 	type: "click", button: "left", x: 2, y: 1, screenX: 2, screenY: 1, width: 70, height: 2, shift: false, alt: false, ctrl: false,
@@ -346,8 +373,9 @@ const leftClick = {
 function countingGroups(runs: ToolRunRegistry) {
 	const counts = { decisions: 0, expands: 0 };
 	const groups: GroupControl = {
+		get generation() { return runs.generation; },
 		decisionFor(id) { counts.decisions++; return runs.decisionFor(id); },
-		expand(id) { counts.expands++; runs.expand(id); },
+		expand(id, closeRun) { counts.expands++; runs.expand(id, closeRun); },
 		markImages(id) { runs.markImages(id); },
 		settle(id, failed) { runs.settle(id, failed); },
 	};
@@ -359,10 +387,78 @@ function foldedRun(renderers: ToolRenderers | undefined, runs: ToolRunRegistry, 
 	for (const [index, id] of ids.entries()) {
 		runs.onToolStart(id, "read");
 		rows[index]!.updateResult(result(Array.from({ length: 14 }, (_, n) => `native line ${n}`).join("\n")));
-		runs.settle(id, false);
 	}
 	return rows;
 }
+
+test("a failing bash with a reused read id stays visible and restores the old rows", () => {
+	const groups = createToolRunRegistry();
+	const reads = createSwitchableToolView(compact, undefined, () => true, { ...dependencies, toolName: "read", groups });
+	const rows = foldedRun(reads, groups, ["a", "b", "c"]);
+	assert.deepEqual(rows[0]!.render(70), []);
+	const bash = row(createSwitchableToolView(createToolView("bash", () => "expand"), undefined, () => true, { ...dependencies, groups }), "a");
+	groups.onToolStart("a", "bash");
+	bash.markExecutionStarted();
+	bash.updateResult(result("failure diagnostic", true));
+	assert.match(stripAnsi(bash.render(70).join("\n")), /failure diagnostic/);
+	for (const read of rows) assert.match(read.render(70).join("\n"), /compact call/);
+});
+
+test("a live row left mounted across reset cannot inherit a new call's fold", () => {
+	const groups = createToolRunRegistry();
+	const reads = createSwitchableToolView(compact, undefined, () => true, { ...dependencies, toolName: "read", groups });
+	const old = foldedRun(reads, groups, ["a", "c"]);
+	groups.reset();
+	const fresh = foldedRun(reads, groups, ["a", "b", "c"]);
+	assert.deepEqual(fresh[0]!.render(70), []);
+	for (const read of old) {
+		read.invalidate();
+		assert.match(read.render(70).join("\n"), /compact call/);
+	}
+	assert.match(stripAnsi(fresh[2]!.render(70).join("\n")), /Read 3 files/);
+});
+
+test("live host rows fold; replay of a hidden row or carrier unfolds and closes only its run", () => {
+	for (const id of ["a", "c"]) {
+		const groups = createToolRunRegistry();
+		const started: boolean[] = [];
+		const settled: string[] = [];
+		const renderers = createSwitchableToolView({ ...compact, renderResult(value, options, theme, context) {
+			started.push(context.executionStarted);
+			return compact.renderResult!(value, options, theme, context);
+		} }, undefined, () => true, { ...dependencies, toolName: "read", groups: {
+			...groups, get generation() { return groups.generation; },
+			settle(id, failed) { settled.push(id); groups.settle(id, failed); },
+		} });
+		const rows = foldedRun(renderers, groups, ["a", "b", "c"]);
+		assert.deepEqual(started, [true, true, true]);
+		assert.deepEqual(rows[0]!.render(70), []);
+		assert.match(stripAnsi(rows[2]!.render(70).join("\n")), /Read 3 files/);
+		const replay = new ToolExecutionComponent("read", id, { path: "old" }, {}, renderers, ui, process.cwd());
+		replay.updateResult(result());
+		assert.equal(started.at(-1), false);
+		assert.match(replay.render(70).join("\n"), /compact call/);
+		assert.deepEqual(settled, ["a", "b", "c"]);
+		for (const read of rows) assert.match(read.render(70).join("\n"), /compact call/);
+		const next = foldedRun(renderers, groups, ["d", "e", "f"]);
+		assert.match(stripAnsi(next[2]!.render(70).join("\n")), /Read 3 files/);
+		replay.setExpanded(true);
+		replay.setExpanded(false);
+		assert.deepEqual(next[0]!.render(70), []);
+	}
+});
+
+test("a rebuilt row speaks for its call once: redrawing it later leaves a run that reuses the id folded", () => {
+	const groups = createToolRunRegistry();
+	const renderers = createSwitchableToolView(compact, undefined, () => true, { ...dependencies, toolName: "read", groups });
+	const replay = new ToolExecutionComponent("read", "a", { path: "old" }, {}, renderers, ui, process.cwd());
+	replay.updateResult(result());
+	const rows = foldedRun(renderers, groups, ["a", "b", "c"]);
+	for (const expanded of [true, false]) replay.setExpanded(expanded);
+	assert.match(replay.render(70).join("\n"), /compact call/);
+	assert.deepEqual(rows[0]!.render(70), []);
+	assert.match(stripAnsi(rows[2]!.render(70).join("\n")), /Read 3 files/);
+});
 
 test("two settled rows stay rows; the third folds the open run to [], [] and one summary row", () => {
 	const runs = createToolRunRegistry();
@@ -729,6 +825,37 @@ const taggedTheme = (tag: string, paints = { count: 0 }) => ({
 	bold: (text: string) => text,
 }) as unknown as Theme;
 
+test("empty call and consumed result frames share the same empty array", () => {
+	const theme = taggedTheme("empty");
+	const { component, context, renderers } = directRow({}, theme);
+	const output = renderers.renderResult!({ content: [], details: undefined }, { isPartial: false, expanded: false }, theme, context);
+	const none = component.render(0);
+	assert.deepEqual(none, []);
+	assert.equal(component.render(0), none);
+	assert.equal(output.render(0), none);
+	assert.equal(output.render(80), none);
+	component.render(80);
+	assert.equal(output.render(80), none);
+});
+
+test("a cached Box returning the identical array needs no line comparisons", () => {
+	let reads = 0;
+	const lines = new Proxy(["unchanged"], { get(target, key, receiver) {
+		if (key === "0") reads++;
+		return Reflect.get(target, key, receiver);
+	} });
+	class CachedBox extends Box { override render() { return lines; } }
+	const theme = taggedTheme("cached");
+	const { context } = directRow({}, theme);
+	const renderer = createSwitchableToolView(compact, {}, () => false, { ...dependencies, Box: CachedBox });
+	const component = renderer.renderCall!({}, theme, context);
+	assert.equal(component.render(80), lines);
+	assert.ok(reads > 0);
+	reads = 0;
+	assert.equal(component.render(80), lines);
+	assert.equal(reads, 0);
+});
+
 test("freshness (d): a new theme object repaints the native shell on the next frame", () => {
 	const { renderers, context, component } = directRow(fixed(new Text("same call", 0, 0)), taggedTheme("A"));
 	frames(component, 30);
@@ -754,7 +881,7 @@ test("freshness (e): a width change re-clips lines that are otherwise unchanged"
 
 test("freshness (f): every change of the fold decision shows on the next frame", () => {
 	let decision: GroupDecision = { kind: "normal" };
-	const groups: GroupControl = { decisionFor: () => decision, expand() {}, markImages() {}, settle() {} };
+	const groups: GroupControl = { generation: 0, decisionFor: () => decision, expand() {}, markImages() {}, settle() {} };
 	const switched = readRow(createSwitchableToolView(compact, undefined, () => true, { ...dependencies, toolName: "read", groups }), "fold");
 	switched.updateResult(result());
 	const normalLines = switched.render(70);

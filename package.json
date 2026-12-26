@@ -45,14 +45,9 @@
     "@earendil-works/pi-coding-agent": "*",
     "@earendil-works/pi-tui": "*"
   },
-  "overrides": {
-    "@earendil-works/pi-coding-agent@1.11.0": {
-      "semver": "7.8.6"
-    }
-  },
   "devDependencies": {
-    "@earendil-works/pi-coding-agent": "1.11.0",
-    "@earendil-works/pi-tui": "1.11.0",
+    "@earendil-works/pi-coding-agent": "1.12.0",
+    "@earendil-works/pi-tui": "1.12.0",
     "@types/node": "^22.0.0",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"

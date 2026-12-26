@@ -15,7 +15,7 @@ import {
 } from "./format.ts";
 import { changedSpans, type DiffSpan } from "./diff-spans.ts";
 import { foundNothing, splitCd } from "./shell-command.ts";
-import { toolWords } from "./tool-lexicon.ts";
+import { isShellTool, isWindowsPath, toolWords } from "./tool-lexicon.ts";
 import { clipTextRows, stripAnsi, truncateToWidth, visibleWidth } from "./width.ts";
 
 export type CallContext = Parameters<NonNullable<ToolRenderers["renderCall"]>>[2];
@@ -38,7 +38,7 @@ type Row = {
 	 */
 	texts?: readonly string[];
 	/** Preserve the latest output or the file name and range when a single row overflows. */
-	tail?: "output" | { pathPrefix: string };
+	tail?: "output" | { pathPrefix: string; range: string; link?: (text: string) => string };
 	incomplete?: boolean;
 	emphasis?: DiffSpan[];
 	highlight?: (text: string, offset: number, theme: Theme) => string | undefined;
@@ -58,9 +58,6 @@ const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 // Bound the input as well as the output: an unterminated control string must not
 // make a one-row header scan megabytes of otherwise invisible payload.
 const label = (value: unknown): string => sanitizeInlineText(textOf(value).slice(0, PREVIEW_CHARS));
-
-/** Whether paths under `cwd` follow Windows rules: any case, and `\` separates. In POSIX it is part of a name. */
-export const isWindowsPath = (cwd: string): boolean => /^(?:[a-z]:[\\/]|\\\\|\/\/)/i.test(cwd);
 
 /** A tool's path argument as its row prints it: sanitized, forward slashes on Windows, relative to `cwd` when inside it. */
 export function pathLabel(value: unknown, cwd: string): string {
@@ -104,21 +101,26 @@ function expandedArguments(args: Record<string, unknown>): string {
 	return safeExpandedText(json);
 }
 
-function heading(name: string, args: Record<string, unknown>, cwd: string): Pick<Row, "text" | "tail"> {
+function heading(name: string, args: Record<string, unknown>, cwd: string, linkPath?: ToolViewDependencies["linkPath"]): Pick<Row, "text" | "tail"> {
 	const verb = toolWords(name)?.title;
 	if (!verb) return { text: `● ${label(name) || "Tool"}` };
 	const prefix = `● ${verb} `;
-	if (name === "bash") {
+	if (isShellTool(name)) {
 		const command = textOf(args.command);
-		const cd = splitCd(command);
+		const cd = name === "bash" ? splitCd(command) : undefined;
 		return { text: prefix + commandTitle(cd?.sure ? cd.rest : command) };
 	}
-	const path = pathLabel(args.path, cwd);
+	const raw = textOf(args.path);
+	const path = pathLabel(raw, cwd);
 	if (name === "grep" || name === "find") return { text: `${prefix}“${label(args.pattern)}” in ${path}` };
 	const range = name === "read" ? label(readRange(args.offset, args.limit)) : "";
 	const text = prefix + path + range;
 	// A bounded label may not contain the actual end of an oversized argument.
-	return textOf(args.path).length > PREVIEW_CHARS ? { text } : { text, tail: { pathPrefix: prefix } };
+	if (raw.length > PREVIEW_CHARS) return { text };
+	// safeExpandedText leaves only line feeds unescaped among controls.
+	const link = linkPath && raw && !raw.includes("\n") && safeExpandedText(raw) === raw
+		? (painted: string) => linkPath(painted, raw, cwd) : undefined;
+	return { text, tail: { pathPrefix: prefix, range, link } };
 }
 
 /** Where a command's leading `cd` takes it; "" when that is where Pi runs it anyway. */
@@ -300,7 +302,7 @@ function* lineSpans(text: string): Generator<{ start: number; end: number }> {
 }
 
 function* textBlocks(result: ToolResult): Generator<string> {
-	for (const block of result.content) if (block.type === "text") yield block.text;
+	for (const block of result.content) if (block.type === "text") yield textOf(block.text);
 }
 
 function* fullText(text: string, color: ThemeColor = "toolOutput"): Generator<Row> {
@@ -359,12 +361,13 @@ function tailRows(result: ToolResult, limit: number, color: ThemeColor, hint: st
 	let cut = false;
 	for (let i = result.content.length - 1; i >= 0; i--) {
 		const block = result.content[i]!;
-		if (block.type !== "text" || !block.text) continue;
+		const text = block.type === "text" ? textOf(block.text) : "";
+		if (!text) continue;
 		const room = PREVIEW_CHARS - window.length;
 		if (room <= 0) { cut = true; break; }
-		const piece = block.text.length > room ? block.text.slice(block.text.length - room) : block.text;
+		const piece = text.length > room ? text.slice(-room) : text;
 		window = window ? `${piece}\n${window}` : piece;
-		if (block.text.length > room) { cut = true; break; }
+		if (text.length > room) { cut = true; break; }
 	}
 	let lines = nonBlankLines(window);
 	let endOfHugeLine = false;
@@ -576,9 +579,17 @@ function paint(row: Row, text: string, offset: number, room: number, theme: Them
 		}
 		decorated += text.slice(cursor);
 	}
-	decorated = row.dot && text.startsWith("●")
-		? theme.fg(row.dot, "●") + theme.fg(row.color, text.slice(1))
-		: theme.fg(row.color, decorated);
+	if (row.dot && text.startsWith("●")) {
+		const file = row.tail !== "output" ? row.tail : undefined;
+		// At the narrowest widths only the verb or a suffix of the range survives.
+		if (file?.link && (text === row.text || (text.startsWith(`${file.pathPrefix}…`) &&
+			text.length > file.pathPrefix.length + 1 + file.range.length))) {
+			const path = text.slice(file.pathPrefix.length, text.length - file.range.length);
+			decorated = theme.fg(row.color, file.pathPrefix.slice(1)) + file.link(theme.fg(row.color, path)) +
+				(file.range ? theme.fg(row.color, file.range) : "");
+		} else decorated = theme.fg(row.color, text.slice(1));
+		decorated = theme.fg(row.dot, "●") + decorated;
+	} else decorated = theme.fg(row.color, decorated);
 	if (row.background) decorated = theme.bg(row.background, decorated + " ".repeat(Math.max(0, room - visibleWidth(text))));
 	return decorated;
 }
@@ -647,6 +658,7 @@ export function view(theme: Theme, context: { readonly outputPad?: number }, bui
 
 /** Renderers contain presentation only; callers decide whether a tool should use them. */
 export interface ToolViewDependencies {
+	linkPath?: (text: string, path: string, cwd: string) => string;
 	highlightCode?: (code: string, path: string) => string[];
 	shouldSuggestImagePreview?: () => boolean;
 }
@@ -683,11 +695,17 @@ const limitOf = (value: unknown): number | undefined =>
  */
 function outcomeOf(toolName: string, args: Record<string, unknown>, result: ToolResult): string {
 	if (result.content.length !== 1 || result.content[0]!.type !== "text") return "";
-	const text = result.content[0]!.text;
+	const text = textOf(result.content[0]!.text);
 	const details = recordOf(result.details);
 	const truncation = recordOf(details.truncation);
 	const total = truncation.truncated === true && typeof truncation.totalLines === "number" && Number.isInteger(truncation.totalLines) && truncation.totalLines > 0
 		? truncation.totalLines : undefined;
+	if (isShellTool(toolName)) {
+		if (total) return count(total, "line", "lines");
+		if (text === "(no output)" || !text) return "";
+		const lines = countLines(text, false);
+		return lines ? count(lines, "line", "lines") : "";
+	}
 	// Rows end where the host's notice block starts; a notice is appended only with details.
 	const rows = () => countLines(text, Object.keys(details).length > 0);
 	switch (toolName) {
@@ -710,12 +728,6 @@ function outcomeOf(toolName: string, args: Record<string, unknown>, result: Tool
 			if (limit) return count(limit, "entry", "entries", true);
 			if (text === "(empty directory)") return "empty";
 			return count(total ?? rows(), "entry", "entries");
-		}
-		case "bash": {
-			if (total) return count(total, "line", "lines");
-			if (text === "(no output)" || !text) return "";
-			const lines = countLines(text, false);
-			return lines ? count(lines, "line", "lines") : "";
 		}
 		default: return "";
 	}
@@ -773,20 +785,20 @@ export function createToolView(toolName: string, expandHint: () => string, depen
 				// A running command names the timeout the model chose, as stock Pi does. It is
 				// the first rung to go, and gone with the final result: by then it either
 				// held or the error says so.
-				const timeout = toolName === "bash" && context.isPartial ? timeoutRung(recordOf(args).timeout) : "";
+				const timeout = isShellTool(toolName) && context.isPartial ? timeoutRung(recordOf(args).timeout) : "";
 				const rungs = timeout ? [timeout + meta[0]!, ...meta] : meta;
 				// Another folder is part of what ran: it outlasts the count, the time and the hint.
 				const folder = toolName === "bash" ? commandFolder(textOf(recordOf(args).command), context.cwd) : "";
-				const rows: Row[] = [{ ...heading(toolName, recordOf(args), context.cwd), color: "toolTitle", dot: answered ? "success" : statusRole(context),
+				const rows: Row[] = [{ ...heading(toolName, recordOf(args), context.cwd, dependencies.linkPath), color: "toolTitle", dot: answered ? "success" : statusRole(context),
 					meta: folder ? [...rungs.map(rung => folder + rung), folder, rungs.at(-1)!] : rungs }];
 				if (context.expanded) {
 					const allArgs = recordOf(args);
-					if (toolName === "bash") {
-						for (const row of fullText(safeExpandedText(textOf(allArgs.command)))) rows.push(row);
+					if (isShellTool(toolName) && typeof allArgs.command === "string") {
+						for (const row of fullText(safeExpandedText(allArgs.command))) rows.push(row);
 						const { command: _command, ...otherArgs } = allArgs;
 						if (Object.keys(otherArgs).length) for (const row of fullText(expandedArguments(otherArgs), "toolOutput")) rows.push(row);
 					} else {
-					for (const row of fullText(expandedArguments(allArgs), "toolOutput")) rows.push(row);
+						for (const row of fullText(expandedArguments(allArgs), "toolOutput")) rows.push(row);
 					}
 				}
 				return rows;

@@ -4,7 +4,7 @@
   "vars": {
     "void": "#100307",
     "panel": "#1d0710",
-    "selected": "#2c0b18",
+    "selected": "#2f1720",
     "line": "#5c1425",
     "body": "#ff8995",
     "accent": "#00e6e6",
@@ -15,16 +15,14 @@
     "quiet": "#eb7583",
     "dim": "#e05b70",
     "userBg": "#1d0710",
-    "okBg": "#220c08",
-    "errBg": "#200509",
+    "okBg": "#241005",
+    "errBg": "#2e0718",
     "diff": "#ff8995",
     "syn1": "#ffb7be",
     "syn2": "#49e3df",
     "syn3": "#ff6b7c",
     "syn4": "#a4fffa",
-    "syn5": "#00e6e6",
     "syn6": "#fff09a",
-    "syn7": "#d97b87",
     "think1": "#da5064",
     "think2": "#e1586c",
     "think3": "#e96072",
@@ -76,7 +74,7 @@
     "syntaxKeyword": "halo",
     "syntaxFunction": "accent",
     "syntaxVariable": "body",
-    "syntaxString": "syn2",
+    "syntaxString": "syn1",
     "syntaxNumber": "warning",
     "syntaxType": "syn6",
     "syntaxOperator": "syn3",
@@ -93,7 +91,7 @@
   "export": {
     "pageBg": "#100307",
     "cardBg": "#1d0710",
-    "infoBg": "#2c0b18"
+    "infoBg": "#2f1720"
   },
   "appearance": "dark"
 }

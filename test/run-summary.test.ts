@@ -126,6 +126,41 @@ test("a backslash in a POSIX file name keeps it apart from its neighbour", () =>
 	assert.equal(files("C:\\a.ts", "./C:\\a.ts"), 1, "one file, spelled twice");
 });
 
+test("summary identity uses raw paths, not sanitized labels", () => {
+	const c = createRunCollector();
+	c.start(0);
+	for (const path of ["a b.ts", "a\u3000b.ts"]) {
+		c.toolStart(path, "write", { path }, CWD);
+		c.toolEnd(path, "write", {}, false, false);
+	}
+	const data = c.finish(1, false, 0)!;
+	assert.equal(data.wrote, 2);
+	assert.deepEqual(data.files.map(file => file.path), ["a b.ts", "a b.ts"]);
+});
+
+test("summary resolves parent directories before counting files", () => {
+	const c = createRunCollector();
+	c.start(0);
+	for (const path of ["src/a.ts", "src/../src/a.ts"]) {
+		c.toolStart(path, "edit", { path }, CWD);
+		c.toolEnd(path, "edit", edit(PATCH), false, false);
+	}
+	const data = c.finish(1, false, 0)!;
+	assert.deepEqual([data.edited, data.added, data.removed], [1, 6, 4]);
+});
+
+test("overlong paths count separately with their edits but never enter the file list", () => {
+	const c = createRunCollector();
+	c.start(0);
+	for (const [id, tool] of [["a", "edit"], ["b", "edit"], ["c", "write"]] as const) {
+		c.toolStart(id, tool, { path: "x".repeat(512) + id }, CWD);
+		c.toolEnd(id, tool, edit(PATCH), false, false);
+	}
+	const data = c.finish(1, false, 0)!;
+	assert.deepEqual([data.edited, data.added, data.removed, data.wrote, data.moreFiles], [2, 6, 4, 1, 3]);
+	assert.deepEqual(data.files, []);
+});
+
 test("a path both written and edited counts once, as written, in first-touched order", () => {
 	const c = createRunCollector();
 	c.start(0);
@@ -206,7 +241,10 @@ test("hostile paths are sanitized and bounded before they are stored", () => {
 	c.toolEnd("1", "write", {}, false, false);
 	c.toolStart("2", "edit", { path: 42 }, CWD); // not a path: no file
 	c.toolEnd("2", "edit", edit("@@ -1 +1 @@\n+a\n"), false, false);
+	c.toolStart("3", "write", { path: hostile.slice(0, 512) }, CWD);
+	c.toolEnd("3", "write", {}, false, false);
 	const data = c.finish(1, false, 0)!;
+	assert.deepEqual([data.wrote, data.moreFiles], [2, 1], "the long path is counted but never stored");
 	assert.equal(data.files.length, 1);
 	const stored = data.files[0]!.path;
 	assert.ok(stored.length <= 512);
@@ -331,6 +369,7 @@ test("malformed or foreign entry data renders nothing", () => {
 		{ ...good, durationMs: -1 }, { ...good, durationMs: Number.NaN }, { ...good, cost: "1.24" },
 		{ ...good, edited: 1.5 }, { ...good, tools: -1 }, { ...good, moreFiles: undefined },
 		{ ...good, files: "a.ts" }, { ...good, files: [{ path: "a.ts" }] },
+		{ ...good, files: [{ path: "x".repeat(513), kind: "edit", added: 0, removed: 0, lines: 0, script: false }] },
 		{ ...good, files: [{ path: "\x1b[2J", kind: "edit", added: 0, removed: 0, lines: 0, script: false }] },
 		{ ...good, files: Array.from({ length: MAX_SUMMARY_FILES + 1 }, () => ({ path: "a", kind: "edit", added: 0, removed: 0, lines: 0, script: false })) },
 	]) assert.equal(createRunSummaryRow(bad, false, theme), undefined, JSON.stringify(bad)?.slice(0, 80));

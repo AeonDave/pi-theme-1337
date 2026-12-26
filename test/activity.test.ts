@@ -59,6 +59,7 @@ async function fixture(t: TestContext, mode: "tui" | "rpc" | "json" | "print" = 
 	const requests: Array<[string, unknown]> = [];
 	const entries: { type: string; message?: { role: string; usage: { cost: { total: number } } } }[] = [];
 	let entryReads = 0;
+	let leaf = "leaf-0";
 	let usage: { tokens: number | null; contextWindow: number; percent: number | null } = { tokens: null, contextWindow: 200_000, percent: null };
 	let editorFactory: ((...args: unknown[]) => Component) | undefined;
 	const footerData = { getExtensionStatuses: () => statuses, getGitBranch: () => null, onBranchChange: () => () => {} };
@@ -66,7 +67,7 @@ async function fixture(t: TestContext, mode: "tui" | "rpc" | "json" | "print" = 
 		hasUI: mode === "tui" || mode === "rpc", mode, cwd: dir, model,
 		get thinkingLevel() { thinkingReads++; return thinkingLevel; },
 		modelRegistry: { isUsingOAuth: () => oauth },
-		sessionManager: { getEntries: () => { entryReads++; return entries; }, getSessionName: () => undefined, getSessionId: () => "test-session" },
+		sessionManager: { getEntries: () => { entryReads++; return entries; }, getSessionName: () => undefined, getSessionId: () => "test-session", getLeafId: () => leaf, buildContextEntries: () => [] },
 		getContextUsage: () => usage, isIdle: () => idle,
 		ui: {
 			theme, setTheme: () => { themeChanges++; return { success: true }; },
@@ -122,7 +123,7 @@ async function fixture(t: TestContext, mode: "tui" | "rpc" | "json" | "print" = 
 		registerShortcut() {},
 		registerToolRenderer() {},
 		registerEntryRenderer(customType: string, renderer: EntryRenderer) { entryRenderers.set(customType, renderer); },
-		appendEntry(customType: string, data: unknown) { appended.push({ customType, data }); },
+		appendEntry(customType: string, data: unknown) { appended.push({ customType, data }); leaf = `custom-${appended.length}`; },
 	} as unknown as ExtensionAPI);
 	await handlers.get("session_start")?.({ type: "session_start" }, ctx);
 	return {
@@ -167,6 +168,8 @@ async function fixture(t: TestContext, mode: "tui" | "rpc" | "json" | "print" = 
 		statuses, requests, currentEditor: () => editor,
 		/** Record one assistant message's spend, as Pi appends it to the session. */
 		spend(total: number) { entries.push({ type: "message", message: { role: "assistant", usage: { cost: { total } } } }); },
+		/** Usage Pi or an extension appends with no event for it: cache warming, `pi.appendUsage`. */
+		appendUsage(total: number) { entries.push({ type: "usage", usage: { cost: { total } } } as never); leaf = `leaf-${entries.length}`; },
 		entryReads: () => entryReads,
 		/** What `ctx.getContextUsage()` answers from now on. */
 		setUsage(next: { tokens: number | null; contextWindow: number; percent: number | null }) { usage = next; },
@@ -191,6 +194,8 @@ async function fixture(t: TestContext, mode: "tui" | "rpc" | "json" | "print" = 
 		installFooter() {
 			(ctx.ui as unknown as { setFooter(factory: () => Component): void }).setFooter(() => ({ render: () => ["foreign footer"], invalidate() {} }));
 		},
+		/** What Pi does to every mounted component when the theme's colors change. */
+		invalidateFooter: () => footer?.invalidate(),
 		hasFooter: () => footer !== undefined,
 		footerText: () => footer?.render(100).join("\n") ?? "",
 		/** A host from before `getEditorComponent` existed: nobody can say who holds the slot. */
@@ -1344,6 +1349,82 @@ test("no agent count ever appears, with or without pi-persona's persona-agents s
 	}
 });
 
+test("usage recorded while idle reaches the cost with one session walk, and none during a run", async (t) => {
+	const f = await fixture(t);
+	f.spend(0.5);
+	await f.emit("turn_end", { message: { role: "assistant" } });
+	const reads = f.entryReads();
+	f.appendUsage(0.25); // Pi keeps the prompt cache warm between runs
+	f.pass();
+	assert.equal(f.entryReads(), reads, "the frame that notices it walks nothing");
+	await f.flushTheme();
+	assert.match(f.text(), /~\$0\.75/);
+	f.pass();
+	f.pass();
+	await f.flushTheme();
+	assert.equal(f.entryReads(), reads + 1);
+
+	await f.emit("agent_start");
+	const running = f.entryReads();
+	f.appendUsage(0.25);
+	f.pass();
+	await f.flushTheme();
+	assert.equal(f.entryReads(), running, "a run refreshes on its own events");
+	await f.emit("agent_settled", { aborted: false });
+	assert.match(f.text(200), /~\$1\.00 \+\$0\.25/);
+	f.appendUsage(0.5);
+	f.pass();
+	await f.flushTheme();
+	assert.match(f.text(200), /~\$1\.50 \+\$0\.25/, "spend after the run is not the run's");
+	await f.toggle(); // off
+	const off = f.entryReads();
+	f.appendUsage(1);
+	await f.flushTheme();
+	assert.equal(f.entryReads(), off);
+});
+
+test("a settled run keeps its spend to the cent, across idle usage and a toggle", async (t) => {
+	const f = await fixture(t);
+	await f.emit("agent_start");
+	f.spend(0.025);
+	await f.emit("agent_settled", { aborted: false });
+	assert.match(f.text(200), /~\$0\.025 \+\$0\.03/);
+	f.appendUsage(0.1);
+	f.pass();
+	await f.flushTheme();
+	assert.match(f.text(200), /~\$0\.125 \+\$0\.03/);
+	await f.toggle(); // off
+	f.appendUsage(0.25);
+	await f.toggle(); // on
+	assert.match(f.text(200), /~\$0\.375 \+\$0\.03/, "spend while off is not the run's either");
+	f.statuses.set("persona-cost", "~$0.50");
+	f.pass(200);
+	assert.match(f.text(200), /~\$0\.875 \+\$0\.53/, "a background leg the run started still joins it");
+
+	// The run may also end while the redesign is off.
+	f.statuses.delete("persona-cost");
+	await f.emit("agent_start");
+	f.spend(1);
+	await f.toggle(); // off
+	await f.emit("agent_settled", { aborted: false });
+	f.appendUsage(2);
+	await f.toggle(); // on
+	assert.match(f.text(200), /~\$3\.38 \+\$1\.00/);
+});
+
+test("the run's own summary entry is not taken for idle usage", async (t) => {
+	const f = await fixture(t);
+	await f.emit("agent_start");
+	await f.emit("tool_execution_start", { toolCallId: "a", toolName: "bash", args: { command: "ls" } });
+	await f.emit("tool_execution_end", { toolCallId: "a", toolName: "bash", result: { content: [] }, isError: false });
+	await f.emit("agent_settled", { aborted: false });
+	assert.equal(f.appended.length, 1);
+	const reads = f.entryReads();
+	f.pass();
+	await f.flushTheme();
+	assert.equal(f.entryReads(), reads);
+});
+
 test("a persona-cost change while idle updates the cost on the next render, without an event or a session walk", async (t) => {
 	const f = await fixture(t);
 	f.spend(0.5);
@@ -2241,6 +2322,73 @@ test("/theme-1337 quota shows both windows outside the width ladder and rechecks
 	assert.match(f.text(200), /wk 81%/, "the row still shows usage, not remaining");
 });
 
+test("editing the active theme file repaints its tint, though its path stays the same", async (t) => {
+	const f = await fixture(t);
+	const path = f.theme.sourcePath!;
+	writeFileSync(path, JSON.stringify({ export: { pageBg: "#112233" } }));
+	writeFileSync(path.replace(/\.json$/, ".pi1337"), JSON.stringify({ background: "on" }));
+	f.pass();
+	await f.flushTheme();
+	assert.deepEqual(f.terminalWrites, [], "a frame reads no file");
+	f.invalidateFooter(); // Pi's theme watcher
+	f.pass();
+	await f.flushTheme();
+	assert.deepEqual(f.terminalWrites, ["\x1b]11;#112233\x07"]);
+	// Pi also invalidates for reasons of its own, such as a language that finished loading.
+	for (let i = 0; i < 3; i++) {
+		f.invalidateFooter();
+		f.pass();
+		await f.flushTheme();
+	}
+	assert.equal(f.terminalWrites.length, 1, "once per change");
+	// Pi's built-in themes have no file: the palette's tint must go with it.
+	Object.assign(f.theme, { name: "system", sourcePath: undefined });
+	f.invalidateFooter();
+	f.pass();
+	await f.flushTheme();
+	assert.deepEqual(f.terminalWrites.slice(1), ["\x1b]111\x07"]);
+});
+
+test("an invalidation with an unchanged theme file does not restart the spinner", async (t) => {
+	t.mock.timers.enable({ apis: ["setInterval"] });
+	const f = await fixture(t, "tui", { frames: [["▲"], ["△"], ["▽"]], intervalMs: 100 });
+	f.setIdle(false);
+	await f.emit("agent_start");
+	t.mock.timers.tick(100);
+	assert.match(f.text(), /△/);
+	f.invalidateFooter();
+	f.pass();
+	await f.flushTheme();
+	assert.match(f.text(), /△/, "the frame it was at");
+});
+
+test("a setting that cannot be saved says which file and why", async (t) => {
+	const f = await fixture(t);
+	writeFileSync(join(f.cwd, "config.json"), "{");
+	await f.settings("Off");
+	const [message, level] = f.notices.at(-1)!;
+	assert.equal(level, "error");
+	assert.ok(message.includes(join(f.cwd, "config.json")) && message.includes("malformed JSON"), message);
+});
+
+test("quota: Radius shows which credits pay for the current model", async (t) => {
+	const f = await fixture(t);
+	useModel(f, "radius", "pi-messages");
+	f.statuses.set("persona", "Elite");
+	f.spend(10);
+	await f.emit("turn_start");
+	await response(f, { "x-radius-credit-pool": "payg" });
+	await f.emit("turn_end", { message: { role: "assistant" } });
+	assert.match(f.text(200), /~\$10\.00 › payg › Elite /);
+	await f.quota();
+	assert.match(f.notices.at(-1)![0], /pay-as-you-go/);
+	await response(f, { "x-radius-credit-pool": "plan" });
+	assert.match(f.text(200), /~\$10\.00 › sub › Elite /);
+	f.model.id = "another-model";
+	await f.emit("model_select");
+	assert.match(f.text(200), /~\$10\.00 › Elite /);
+});
+
 test("quota: response headers reach the status row between the cost and the persona, per provider", async (t) => {
 	const f = await fixture(t);
 	useModel(f, "sub", ANTHROPIC_API);
@@ -2469,7 +2617,7 @@ test("PI_1337_QUOTA=off registers no response or stream handler and leaves the r
 	assert.ok(!f.handlerNames().includes("after_provider_response"));
 	assert.ok(!f.handlerNames().includes("provider_stream_event"));
 	await f.quota();
-	assert.match(f.notices.at(-1)?.[0] ?? "", /disabled/i);
+	assert.match(f.notices.at(-1)?.[0] ?? "", /quota is off.*PI_1337_QUOTA.*config\.json/);
 	const before = f.text(200);
 	await f.emit("message_end", { message: { role: "assistant", provider: "sub", stopReason: "error", errorMessage: USAGE_LIMIT_ERROR } });
 	await f.emit("model_select");

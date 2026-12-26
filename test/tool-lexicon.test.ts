@@ -4,7 +4,7 @@ import { isFoldableTool, isPolishedTool, tallyDetails, tallyName, tallySentence,
 
 const calls = (...names: string[]) => names.map(name => ({ name }));
 
-const BUILTINS = ["bash", "read", "grep", "find", "ls", "edit", "write"];
+const BUILTINS = ["bash", "powershell", "read", "grep", "find", "ls", "edit", "write"];
 const PROTOTYPE_KEYS = ["toString", "constructor", "__proto__", "valueOf", "hasOwnProperty"];
 
 test("every builtin has a title and a progressive verb", () => {
@@ -15,7 +15,7 @@ test("every builtin has a title and a progressive verb", () => {
 		assert.equal(isPolishedTool(name), true, name);
 	}
 	assert.deepEqual(BUILTINS.filter(isFoldableTool), ["read", "grep", "find", "ls"], "bash has side effects and never folds");
-	assert.deepEqual(BUILTINS.filter(name => toolWords(name)?.quiet), ["bash", "read", "grep", "find", "ls"]);
+	assert.deepEqual(BUILTINS.filter(name => toolWords(name)?.quiet), ["bash", "powershell", "read", "grep", "find", "ls"]);
 });
 
 test("model-controlled names that collide with prototype keys are unknown tools", () => {
@@ -41,22 +41,22 @@ test("tally sentences merge shared clauses, pluralize, keep first-appearance ord
 test("a tally counts what the calls were about, not how many calls ran", () => {
 	const read = (path: unknown) => ({ name: "read", subject: tallySubject("read", { path }) });
 	assert.equal(tallySentence([read("src/big.ts"), read("src/big.ts"), read("src/big.ts")]), "Read 1 file", "paging one file is one file");
-	assert.equal(tallySentence([read("src\\a.ts"), read("src/a.ts"), read("src/b.ts")]), "Read 2 files", "either slash names the same file");
+	assert.equal(tallySentence([read("src\\a.ts"), read("src/a.ts"), read("src/b.ts")]), "Read 3 files", "a backslash is literal unless cwd is Windows");
 	assert.equal(tallySentence([read(undefined), read(7), read("a.ts")]), "Read 3 files", "calls without a path each count");
 	const grep = { name: "grep", subject: tallySubject("grep", { pattern: "TODO", path: "src" }) };
 	const find = { name: "find", subject: tallySubject("find", { pattern: "TODO", path: "test" }) };
 	assert.equal(tallySentence([grep, find, { name: "grep", subject: tallySubject("grep", { pattern: "FIXME" }) }]), "Searched 2 patterns");
-	assert.equal(tallySubject("ls", { path: "C:\\Work\\src" }), "c:/work/src", "drive paths compare as their filesystem does");
+	assert.equal(tallySubject("ls", { path: "C:\\Work\\src" }, "C:/Work"), "c:/work/src", "drive paths compare as their filesystem does");
 	assert.equal(tallySubject("bash", { path: "a", command: "ls" }), "", "tools without a tally have no subject");
-	assert.equal(tallySubject("read", { path: "x".repeat(5000) }).length, 512, "subjects are bounded");
+	assert.equal(tallySubject("read", { path: "x".repeat(5000) }), "", "overlong paths have no key");
 	assert.equal(tallySubject("read", null), "");
 });
 
 test("one file is one file however its path is spelled", () => {
 	const cwd = "/work/repo";
-	const spellings = ["a.ts", "./a.ts", "src/../a.ts", "/work/repo/a.ts", ".\\a.ts", "/work/repo/./a.ts"];
+	const spellings = ["a.ts", "./a.ts", "src/../a.ts", "/work/repo/a.ts", "/work/repo/./a.ts"];
 	const keys = new Set(spellings.map(path => tallySubject("read", { path }, cwd)));
-	assert.deepEqual([...keys], ["work/repo/a.ts"], "every spelling Pi's file tools resolve to one target gives one key");
+	assert.deepEqual([...keys], ["/work/repo/a.ts"], "every spelling Pi's file tools resolve to one target gives one key");
 	assert.equal(tallySentence(spellings.map(path => ({ name: "read", subject: tallySubject("read", { path }, cwd) }))), "Read 1 file");
 	assert.notEqual(tallySubject("read", { path: "a.ts" }, cwd), tallySubject("read", { path: "b/a.ts" }, cwd));
 	assert.notEqual(tallySubject("read", { path: "a.ts" }, cwd), tallySubject("read", { path: "@a.ts" }, cwd), "Pi takes a leading @ as part of the name");
@@ -73,6 +73,36 @@ test("one file is one file however its path is spelled", () => {
 const named = (name: string, args: Record<string, unknown>, cwd = "/work/repo") =>
 	({ name, subject: tallySubject(name, args, cwd), display: tallyName(name, args, cwd) });
 
+test("tallies compare raw paths with cwd-specific separators", () => {
+	assert.equal(tallyDetails([named("read", { path: "src\\a.ts" }), named("read", { path: "src/a.ts" })]), "Read src\\a.ts, a.ts");
+	assert.equal(tallyDetails([named("read", { path: "x\u3000y" }), named("read", { path: "x y" })]), "Read 2 files");
+	for (const cwd of ["C:/Work", "\\\\server\\Share\\Work"]) {
+		assert.equal(tallyDetails([".\\src\\A.ts", "src/a.ts", `${cwd}/src/../src/a.ts`].map(path => named("read", { path }, cwd))), "Read A.ts");
+	}
+});
+
+test("on Windows the shell and drive-relative spellings name the same file", () => {
+	const key = tallySubject("read", { path: "a.ts" }, "C:/Work");
+	for (const path of ["/c/Work/a.ts", "/mnt/c/Work/a.ts", "/cygdrive/C/work/A.ts", "C:a.ts", "C:\\Work\\a.ts"]) {
+		assert.equal(tallySubject("read", { path }, "C:/Work"), key, path);
+	}
+	assert.notEqual(tallySubject("read", { path: "/c/Work/a.ts" }, "/work"), tallySubject("read", { path: "a.ts" }, "/c:/Work"));
+	assert.notEqual(tallySubject("read", { path: "/code/a.ts" }, "C:/Work"), key);
+});
+
+test("parent directories cannot escape a Windows drive or share root", () => {
+	for (const root of ["C:/", "//host/share/"]) {
+		assert.equal(tallySubject("read", { path: "../a" }, root), tallySubject("read", { path: "a" }, root));
+	}
+});
+
+test("long paths are counted separately even when the cut prefix has a short basename", () => {
+	const prefix = "a/".repeat(254) + "name";
+	const paths = ["one", "two"].map(end => named("read", { path: prefix + end }));
+	assert.deepEqual(paths.map(call => [call.subject, call.display]), [["", ""], ["", ""]]);
+	assert.equal(tallyDetails(paths), "Read 2 files");
+});
+
 test("the detailed tally names distinct files in first-appearance order and keeps searches counted", () => {
 	assert.equal(tallyDetails([named("read", { path: "src/width.ts" }), named("read", { path: "src/frame.ts" }), named("read", { path: "src/editor.ts" })]),
 		"Read width.ts, frame.ts, editor.ts");
@@ -86,7 +116,7 @@ test("the detailed tally names distinct files in first-appearance order and keep
 });
 
 test("the detailed tally lists one file once however it is spelled, by its first spelling", () => {
-	const spellings = ["src/A.ts", "./src/A.ts", "lib/../src/A.ts", "/work/repo/src/A.ts", ".\\src\\A.ts"];
+	const spellings = ["src/A.ts", "./src/A.ts", "lib/../src/A.ts", "/work/repo/src/A.ts"];
 	assert.equal(tallyDetails(spellings.map(path => named("read", { path }))), "Read A.ts");
 	assert.equal(tallyDetails(["D:\\Repo\\Src\\Width.ts", "d:/repo/src/width.ts"].map(path => named("read", { path }, "D:/Repo"))), "Read Width.ts",
 		"Windows keys are case-folded; the name keeps the model's spelling");

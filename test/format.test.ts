@@ -5,7 +5,6 @@ import {
 	backgroundDetail,
 	backgroundSummary,
 	backgroundWorkOf,
-	branchLabel,
 	cleanModel,
 	costTotal,
 	formatContextWindow,
@@ -104,7 +103,7 @@ test("cleanModel strips the claude- prefix and handles none", () => {
 
 test("chrome labels neutralize terminal controls, line breaks, and bidi overrides", () => {
 	assert.equal(cleanModel("claude-opus\x1b[2J\nspoof\u202e"), "opus spoof");
-	assert.equal(branchLabel("\x1b]8;;https://example.invalid\x07main\x1b]8;;\x07\r\nspoof\u2066"), " · main spoof");
+	assert.equal(sanitizeInlineText("\x1b]8;;https://example.invalid\x07main\x1b]8;;\x07\r\nspoof\u2066"), "main spoof");
 	assert.equal(shortCwd("C:\\work\\\x1b[31mrepo\x1b[0m\nspoof"), "…/work/repo spoof");
 	assert.equal(stableEmojiWidth("\x1b[2J🎯 Elite\nspoof\u202d"), "🎯 Elite spoof");
 });
@@ -113,14 +112,6 @@ test("formatTokens compacts counts to k/M", () => {
 	assert.equal(formatTokens(500), "500");
 	assert.equal(formatTokens(12345), "12.3k");
 	assert.equal(formatTokens(1_500_000), "1.5M");
-});
-
-test("branchLabel renders ' · branch' and omits itself outside a repo", () => {
-	assert.equal(branchLabel("main"), " · main");
-	assert.equal(branchLabel("detached"), " · detached"); // Pi's detached-HEAD sentinel
-	assert.equal(branchLabel(null), ""); // not in a git repo
-	assert.equal(branchLabel(undefined), ""); // footer data not captured yet
-	assert.equal(branchLabel(""), "");
 });
 
 test("bashInputMode reads the buffer as the host will: none, context for !, excluded for !!", () => {

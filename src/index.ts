@@ -24,9 +24,11 @@
  */
 
 import { readFileSync, statSync } from "node:fs";
-import { basename, dirname, isAbsolute, resolve as resolvePath } from "node:path";
+import { homedir } from "node:os";
+import { basename, dirname, isAbsolute, join, resolve as resolvePath } from "node:path";
+import { pathToFileURL } from "node:url";
 import * as PiTui from "@earendil-works/pi-tui";
-import { copyToClipboard, createReadToolDefinition, getLanguageFromPath, highlightCode, keyHint, type ExtensionAPI, type ExtensionContext, type ReadonlyFooterDataProvider } from "@earendil-works/pi-coding-agent";
+import { copyToClipboard, createReadToolDefinition, getAgentDir, getLanguageFromPath, highlightCode, keyHint, type ExtensionAPI, type ExtensionContext, type ReadonlyFooterDataProvider } from "@earendil-works/pi-coding-agent";
 import {
 	Box,
 	type Color,
@@ -35,6 +37,7 @@ import {
 	getCapabilities,
 	getCellDimensions,
 	getImageDimensions,
+	hyperlink,
 	Image,
 	type ImageDimensions,
 	type ImageProtocol,
@@ -48,11 +51,11 @@ import { avatarImageColumns, layoutAvatarRows, type AvatarFrames, type AvatarSta
 import { OSC11_RESET, osc11Set, resolveBackground, resolveBackgroundHex } from "./background.ts";
 import { createCodeCardRenderer } from "./code-card-renderer.ts";
 import { codeCardStyle } from "./code-cards.ts";
-import { activityEnabled, autoThemeEnabled, backgroundEnv, chooseStartupTheme, copyShortcut, doomFireEnabled, draftTokensEnabled, dynamicEffectsEnabled, dynamicEffectsOverride, gitStatusEnabled, groupsEnabled, headerEnabled, hiddenThinkingLabel, isDisabled, maxBoxWidth, polishEnabled, quotaEnabled, resetConfigCache, saveDynamicEffects, statusStyle, summaryEnabled, titleEnabled } from "./config.ts";
+import { activityEnabled, autoThemeEnabled, backgroundEnv, chooseStartupTheme, copyShortcut, doomFireEnabled, draftTokensEnabled, dynamicEffectsEnabled, dynamicEffectsOverride, gitStatusEnabled, groupsEnabled, headerEnabled, hiddenThinkingLabel, isDisabled, maxBoxWidth, polishEnabled, quotaEnabled, resetConfigCache, saveDynamicEffects, stateDir, statusStyle, summaryEnabled, titleEnabled, useAgentDir } from "./config.ts";
 import { createDoomWind } from "./doom-fire.ts";
 import { createDynamicEffect, effectForTheme } from "./dynamic-effects.ts";
 import { makeFramedEditorFactory, type EditorFactory } from "./editor.ts";
-import { costTotal, formatCost, formatRunDelta, parseBackgroundStatus, parsePersonaCost, type ContextUsageLike } from "./format.ts";
+import { costTotal, formatCost, formatRunDelta, parseBackgroundStatus, parsePersonaCost, recordOf, textOf, type ContextUsageLike } from "./format.ts";
 import { CODEX_RATE_LIMITS_EVENT, CODEX_STREAM_API, EMPTY_QUOTA, nextQuota, nextQuotaEvent, nextQuotaMessage, quotaReport, quotaView, type QuotaState, type QuotaView } from "./quota.ts";
 import { forceFullRedraw, installOutOfBandRedrawGuard, type RedrawWritable } from "./redraw-guard.ts";
 import { createRunCollector, createRunSummaryRow, RUN_SUMMARY_TYPE } from "./run-summary.ts";
@@ -79,6 +82,7 @@ useTerminalMetrics({
 	visibleWidth: piVisibleWidth,
 	truncateToWidth: (text, max, ellipsis = "…") => piTruncateToWidth(text, max, ellipsis),
 });
+useAgentDir(getAgentDir);
 
 const AVATAR_WIDGET_KEY = "pi1337-avatar";
 const AVATAR_COLS = 18; // max width of the avatar image, in terminal columns
@@ -88,6 +92,7 @@ const MIME_BY_EXT: Record<string, string> = { png: "image/png", jpg: "image/jpeg
 
 /** The bits of pi-1337 config a theme file may carry (read via its `sourcePath`). */
 interface ThemeConfig {
+	raw?: string; // both files as read, to tell an edit from a repaint
 	pageBg?: string; // export.pageBg — the palette's `void`
 	background?: string; // pi1337.background — "on"/"auto"/a hex
 	avatar?: AvatarFrames; // pi1337.avatar — parsed frames (PNG or ASCII)
@@ -109,6 +114,36 @@ const PERSONA_STATUS_KEY = "persona"; // published by pi-persona
 const COST_STATUS_KEY = "persona-cost"; // pending background-leg cost estimate published by pi-persona
 const BACKGROUND_STATUS_KEY = "persona-background"; // "agents=3 timers=1": work pi-persona still runs in the background
 const MIN_MARGIN = 2;
+
+/**
+ * Link a painted path to its file, as Pi's own tool rows do. Pi does not export
+ * how it reads a path, so only plain ones link: no URL, and on Windows no
+ * `/c/…` shell path. A guessed link could open another file.
+ */
+function linkPath(text: string, path: string, cwd: string): string {
+	if (!getCapabilities().hyperlinks) return text;
+	const windows = process.platform === "win32";
+	if (/^[a-z][a-z0-9+.-]+:/i.test(path) || (windows && /^\/(?!\/)/.test(path))) return text;
+	try {
+		// Outside Windows a backslash is part of a name: `~\a` is not under the home.
+		const full = path === "~" || path.startsWith("~/") || (windows && path.startsWith("~\\")) ? join(homedir(), path.slice(1))
+			: isAbsolute(path) ? resolvePath(path) : resolvePath(cwd, path); // `\a` is on the process's drive, not the session's
+		return hyperlink(text, pathToFileURL(full).href);
+	} catch {
+		return text; // a path that is no file URL, such as a malformed UNC host
+	}
+}
+
+/** The text of each user message, as Pi's own editor history keeps it. */
+function userPrompts(entries: ReturnType<ExtensionContext["sessionManager"]["buildContextEntries"]>): string[] {
+	return entries.flatMap(entry => {
+		if (entry.type !== "message" || entry.message?.role !== "user") return [];
+		// Session files are not validated: an old or edited one can hold anything here.
+		const content: unknown = entry.message.content;
+		if (!Array.isArray(content)) return textOf(content);
+		return content.map(block => recordOf(block).type === "text" ? textOf(block.text) : "").join("");
+	});
+}
 
 /** Any extension's editor factory, as the host hands it back (its root export omits the named type). */
 type HostEditorFactory = NonNullable<ReturnType<ExtensionContext["ui"]["getEditorComponent"]>>;
@@ -151,6 +186,7 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 	let themeConfig: ThemeConfig = {}; // pi-1337 config read from the active theme file at apply()
 	let themeDir: string | undefined; // dir of the active theme file, to resolve relative avatar images
 	let themeConfigSource: string | undefined; // sourcePath the config was read from (detects a live /settings switch)
+	let themeConfigStale = false; // Pi repainted its colors: the active file may have been edited in place
 	let themeRefreshQueued = false;
 	let themeRefreshGeneration = 0;
 	let themeRefreshContext: ExtensionContext | undefined;
@@ -167,8 +203,10 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 	let cachedTotal = 0;
 	let cachedCost = "";
 	let runBaseline: number | undefined; // the total when the run began; undefined = no run to measure
+	let settledEntriesCost: number | undefined; // the session-entry sum when that run settled; undefined while it runs
 	let cachedRunDelta = "";
 	let costRenderQueued = false;
+	let cachedLeaf: string | null = null; // the session's last entry when the sums above were taken
 	let cachedThinkingLevel: string | undefined; // host's level, cached off the 90 ms render path
 	// An assistant message has ended since the last refresh: Pi persists it right
 	// after its message_end listeners return, so the next tool call can show it.
@@ -235,7 +273,7 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 	// apply() finds it current, and kept across a model switch away and back.
 	let quotaState: QuotaState = EMPTY_QUOTA;
 	/** The model the turn in flight was started with: whose response the next headers are. */
-	let quotaRequestModel: { provider?: string; api?: string } | undefined;
+	let quotaRequestModel: { provider?: string; api?: string; id?: string } | undefined;
 	let cachedQuota: QuotaView | undefined; // the current model's view; the render path reads only this
 	let cachedQuotaKey = "";
 	// Another extension installed its editor over ours: the footer and Pi's working
@@ -252,7 +290,7 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 	if (summaryOn) {
 		pi.registerEntryRenderer(RUN_SUMMARY_TYPE, (entry, options, theme) => {
 			if (!enabled) return undefined;
-			// Pi 1.5.2 passes no outputPad to entry renderers; use one if a host ever does.
+			// Pi passes no outputPad to entry renderers; use one if it ever does.
 			const pad = (options as { outputPad?: unknown }).outputPad;
 			return createRunSummaryRow(entry.data, options.expanded, theme, typeof pad === "number" ? pad : 1, expandHint);
 		});
@@ -320,6 +358,7 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 					return language ? highlightCode(code, language) : code.split("\n");
 				},
 				shouldSuggestImagePreview,
+				linkPath,
 			}), baseline,
 				() => chromeActive, { Box, Container, Text, toolName: name, expandHint,
 					imagesSupported: () => getCapabilities().images !== null, preferBaselineImageResult, groups }, stateKey);
@@ -333,14 +372,17 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 		const path = ctx.ui.theme.sourcePath;
 		if (!path) return {};
 		try {
-			const json = JSON.parse(readFileSync(path, "utf8")) as {
+			let raw = readFileSync(path, "utf8");
+			const json = JSON.parse(raw) as {
 				export?: { pageBg?: unknown };
 				pi1337?: { background?: unknown; avatar?: unknown; spinner?: unknown };
 			};
 			let extras = json.pi1337;
 			try {
 				const sidecarPath = /\.json$/i.test(path) ? path.replace(/\.json$/i, ".pi1337") : `${path}.pi1337`;
-				extras = JSON.parse(readFileSync(sidecarPath, "utf8")) as typeof extras;
+				const sidecar = readFileSync(sidecarPath, "utf8");
+				raw += `\0${sidecar}`;
+				extras = JSON.parse(sidecar) as typeof extras;
 			} catch (error) {
 				// A missing sidecar permits older custom themes; a malformed one does
 				// not silently activate stale metadata from the theme JSON.
@@ -349,6 +391,7 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 			const avatar = extras?.avatar;
 			const avatarObj = avatar && typeof avatar === "object" && !Array.isArray(avatar) ? (avatar as { align?: unknown; placement?: unknown }) : undefined;
 			return {
+				raw,
 				spinner: parseSpinner(extras?.spinner),
 				pageBg: typeof json.export?.pageBg === "string" ? json.export.pageBg : undefined,
 				background: typeof extras?.background === "string" ? extras.background : undefined,
@@ -560,16 +603,19 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 	};
 
 	// Pi exposes no theme-change event, so a live `/settings` switch would otherwise
-	// keep the old palette's tint + avatar. Detect it by the theme's sourcePath and
-	// re-read: cheap string compare per call, real work only when it actually changed.
-	const refreshThemeConfig = (ctx: ExtensionContext, force = false): void => {
-		if (!ctx.hasUI || ctx.mode !== "tui") return;
+	// keep the old palette's tint + avatar. Detect it by the theme's sourcePath, or
+	// by an invalidation when the active file was edited in place, and re-read.
+	// Pi also invalidates for other reasons: the same files change nothing.
+	const refreshThemeConfig = (ctx: ExtensionContext, force = false): boolean => {
+		if (!ctx.hasUI || ctx.mode !== "tui") return false;
 		const src = ctx.ui.theme.sourcePath;
-		if (!force && src === themeConfigSource) return;
+		const next = readThemeConfig(ctx);
+		themeConfigStale = false;
+		if (!force && src === themeConfigSource && next.raw === themeConfig.raw) return false;
 		themeConfigSource = src;
 		avatarImageCache.clear(); // a live palette switch must not retain every custom image ever seen
 		const previousSpinner = themeConfig.spinner ?? DEFAULT_SPINNER;
-		themeConfig = readThemeConfig(ctx);
+		themeConfig = next;
 		const nextSpinner = themeConfig.spinner ?? DEFAULT_SPINNER;
 		if (previousSpinner !== nextSpinner) {
 			spin = 0;
@@ -582,6 +628,7 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 			updateAvatar(ctx); // swap to the new theme's avatar (or remove it)
 			updateEffect(ctx, true);
 		}
+		return true;
 	};
 
 	const stopSpinner = () => {
@@ -620,8 +667,7 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 			const next = themeRefreshContext;
 			themeRefreshContext = undefined;
 			if (!next || !enabled || !chromeActive) return;
-			refreshThemeConfig(next);
-			requestFullRender();
+			if (refreshThemeConfig(next)) requestFullRender();
 		});
 	};
 
@@ -685,14 +731,13 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 		});
 	};
 
-	// If another extension owns the footer, the framed editor is the remaining
-	// render signal. Keep the check to live state comparisons here; theme-file
-	// reads and terminal/widget changes stay in the queued refresh above.
 	// Labels from the cached sums only: never a session walk, so it is safe on any path.
 	const recomputeCost = (): void => {
 		cachedTotal = costTotal([], cachedEntriesCost) + parsePersonaCost(cachedPersonaCost);
 		cachedCost = formatCost(cachedTotal);
-		cachedRunDelta = runBaseline === undefined ? "" : formatRunDelta(cachedTotal - runBaseline);
+		// What is recorded after the run settled is not its spend; a background leg it started is.
+		const runTotal = (settledEntriesCost ?? cachedEntriesCost) + parsePersonaCost(cachedPersonaCost);
+		cachedRunDelta = runBaseline === undefined ? "" : formatRunDelta(runTotal - runBaseline);
 	};
 
 	// pi-persona republishes persona-cost when a background leg settles, possibly
@@ -711,8 +756,23 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 		});
 	};
 
+	// Between runs Pi's cache warming and other extensions record usage with no
+	// event for it. A moved leaf is the public sign; the walk waits until the
+	// render that saw it has unwound. During a run its own events refresh.
+	const syncIdleUsage = (ctx: ExtensionContext): void => {
+		const leaf = ctx.sessionManager.getLeafId();
+		if (runActive || leaf === cachedLeaf) return;
+		cachedLeaf = leaf;
+		queueMicrotask(() => {
+			if (!enabled || !chromeActive || runActive) return;
+			refreshSessionStats(ctx);
+			requestRender();
+		});
+	};
+
 	const observeExtensionRender = (ctx: ExtensionContext, data?: ReadonlyFooterDataProvider): void => {
-		if (ctx.ui.theme.sourcePath !== themeConfigSource) scheduleThemeConfigRefresh(ctx);
+		syncIdleUsage(ctx);
+		if (themeConfigStale || ctx.ui.theme.sourcePath !== themeConfigSource) scheduleThemeConfigRefresh(ctx);
 		if (titleOn && (desiredTitleLabel() !== titleLabel || desiredTitleBackground() !== titleBackground)) scheduleTitleRefresh(ctx);
 		// A background batch may end between turns, when there is no fire tick.
 		if (fireWind && (!effectStrip || !runActive) && !data?.getExtensionStatuses().get(BACKGROUND_STATUS_KEY)) fireWind = undefined;
@@ -728,6 +788,7 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 	};
 
 	const refreshSessionStats = (ctx: ExtensionContext): void => {
+		cachedLeaf = ctx.sessionManager.getLeafId();
 		cachedSessionName = ctx.sessionManager.getSessionName();
 		cachedContextUsage = ctx.getContextUsage();
 		cachedEntriesCost = costTotal(ctx.sessionManager.getEntries());
@@ -747,10 +808,10 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 		if (!quotaOn) return;
 		try {
 			if (!ctx.hasUI || ctx.mode !== "tui") return;
-			const model = ctx.model as { provider?: string; api?: string } | undefined;
-			const next = quotaView(quotaState, { provider: model?.provider, api: model?.api }, Date.now());
-			// Everything the row paints from: the three forms, and which figures have aged.
-			const key = next ? `${next.limit}|${next.two}|${next.one}|${next.windows.map((window) => (window.aged ? "a" : "f")).join("")}` : "";
+			const model = ctx.model as { provider?: string; api?: string; id?: string } | undefined;
+			const next = quotaView(quotaState, { provider: model?.provider, api: model?.api, model: model?.id }, Date.now());
+			// Everything the row paints from: the forms, and which figures have aged.
+			const key = next ? `${next.limit}|${next.two}|${next.one}|${next.credits ?? ""}|${next.windows.map((window) => (window.aged ? "a" : "f")).join("")}` : "";
 			if (key === cachedQuotaKey) return;
 			cachedQuotaKey = key;
 			cachedQuota = next;
@@ -806,13 +867,22 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 		requestRender();
 	};
 
+	// `"theme": "light/dark"` lets Pi follow the terminal's appearance.
+	const themeIsPair = (): boolean => {
+		try {
+			return pi.getSettings().theme?.includes("/") === true;
+		} catch {
+			return false;
+		}
+	};
+
 	function applyTheme(ctx: ExtensionContext): void {
 		if (!autoThemeEnabled() || themeApplied) return;
 		const current = ctx.ui.theme.name;
 		// Env pin > Pi's current bundled choice > config-file fallback > light theme
-		// kept > green. A palette selected via /settings must survive reload even when
+		// or light/dark pair kept > green. A palette selected via /settings must survive reload even when
 		// config.json contains an older startup preference; setTheme persists any target to Pi.
-		const target = chooseStartupTheme(current, ctx.ui.theme.appearance);
+		const target = chooseStartupTheme(current, ctx.ui.theme.appearance, themeIsPair());
 		if (current === target) {
 			themeApplied = true;
 			appliedTheme = undefined; // nothing switched, nothing to undo
@@ -837,8 +907,9 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 		themeApplied = false;
 		// Only revert if the live theme is still the one we switched to. If the user
 		// (or another extension) changed themes while pi-1337 was active — including
-		// picking another bundled palette — leave their newer choice untouched.
-		if (previousTheme && appliedTheme && previousTheme !== appliedTheme && ctx.ui.theme.name === appliedTheme) {
+		// picking another bundled palette — leave their newer choice untouched. A
+		// light/dark pair is such a choice even while our palette is its active half.
+		if (!themeIsPair() && previousTheme && appliedTheme && previousTheme !== appliedTheme && ctx.ui.theme.name === appliedTheme) {
 			ctx.ui.setTheme(previousTheme);
 		}
 		previousTheme = undefined;
@@ -942,7 +1013,8 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 				requestRender();
 			});
 			return {
-				invalidate() {},
+				// Pi calls this when the theme's colors change, also when its file was edited in place.
+				invalidate() { themeConfigStale = true; },
 				render: renderFooter,
 				dispose() {
 					if (ownedFooterGeneration === thisFooterGeneration) {
@@ -979,6 +1051,7 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 				statusStyle: rowStyle,
 				draftTokens,
 				getSessionName: () => cachedSessionName,
+				getPromptHistory: () => userPrompts(ctx.sessionManager.buildContextEntries()),
 				getContextUsage: () => cachedContextUsage,
 				getCost: () => cachedCost,
 				getRunDelta: () => cachedRunDelta,
@@ -1012,6 +1085,7 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 		chromeActive = true;
 		if (hasMarkdownTransformer) cards.enable(codeCardStyle(ctx.ui.theme));
 		refreshGit(ctx, true);
+		toolRuns?.reset(); // calls made while off were never announced to it
 		startOutOfBandRedrawGuard();
 		paintBackground(); // covers a re-enable where the footer factory already ran (activeTui bound)
 		updateEffect(ctx, true); // capture the same tint even on a mid-run re-enable
@@ -1102,7 +1176,7 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 		compacting = false;
 		activityTracker?.clear();
 		toolRuns?.reset(); // rows rebuilt from history stay unfolded: no events replay for them
-		runBaseline = undefined; // a new, resumed or forked session has no run to measure yet
+		runBaseline = settledEntriesCost = undefined; // a new, resumed or forked session has no run to measure yet
 		runClock?.stop(); // nor a start to count from, even when Pi is mid-run
 		runCollector?.reset();
 		finished = undefined;
@@ -1126,8 +1200,8 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 				// The event names no provider. Inside a turn the response answers the
 				// model that turn started with — the user may have switched since;
 				// outside one (cache warming) it is the current model's.
-				const model = quotaRequestModel ?? (ctx.model as { provider?: string; api?: string } | undefined);
-				quotaState = nextQuota(quotaState, { status: event.status, headers: event.headers, api: model?.api, provider: model?.provider }, Date.now());
+				const model = quotaRequestModel ?? (ctx.model as { provider?: string; api?: string; id?: string } | undefined);
+				quotaState = nextQuota(quotaState, { status: event.status, headers: event.headers, api: model?.api, provider: model?.provider, model: model?.id }, Date.now());
 				refreshQuota(ctx);
 			} catch {
 				/* cosmetic: a response must never fail over the status row */
@@ -1165,6 +1239,7 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 			// The delta measures this run: it starts at zero and replaces the last one.
 			// Started while off, the run has no baseline, never the previous run's.
 			runBaseline = enabled && chromeActive ? cachedTotal : undefined;
+			settledEntriesCost = undefined;
 			if (enabled && chromeActive) recomputeCost();
 			// The clock follows the same rule: started while off, the run has none.
 			if (enabled && chromeActive) runClock?.start(Date.now());
@@ -1191,6 +1266,8 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 		toolRuns?.closeAll(); // nothing more can join the last run
 		refreshQuota(ctx);
 		if (enabled && chromeActive) refreshSessionStats(ctx);
+		// Toggled off mid-run, the sum is not kept current: take it once, here.
+		if (runBaseline !== undefined) settledEntriesCost = enabled && chromeActive ? cachedEntriesCost : costTotal(ctx.sessionManager.getEntries());
 		// An interrupted run goes straight back to Pi's own title.
 		const outcome = runCollector?.outcome(event.aborted);
 		finished = outcome === "done" || outcome === "failed" ? outcome : undefined;
@@ -1205,6 +1282,7 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 		if (summary && summaryOn && enabled && chromeActive && ctx.hasUI && ctx.mode === "tui") {
 			try {
 				pi.appendEntry(RUN_SUMMARY_TYPE, summary);
+				cachedLeaf = ctx.sessionManager.getLeafId(); // our own entry spends nothing
 			} catch {
 				/* cosmetic: a failed write must not stall settlement */
 			}
@@ -1255,8 +1333,8 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 	// The summary's model time: each turn runs from here to its assistant message's end.
 	pi.on("turn_start", (_event, ctx) => {
 		runCollector?.turnStart(Date.now());
-		const model = ctx.model as { provider?: string; api?: string } | undefined;
-		quotaRequestModel = model ? { provider: model.provider, api: model.api } : undefined;
+		const model = ctx.model as { provider?: string; api?: string; id?: string } | undefined;
+		quotaRequestModel = model ? { provider: model.provider, api: model.api, id: model.id } : undefined;
 		refreshQuota(ctx);
 	});
 
@@ -1404,8 +1482,9 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 				const next = choice === "On";
 				try {
 					saveDynamicEffects(next);
-				} catch {
-					ctx.ui.notify("Could not save dynamic effects. Check the 1337 config.json file and its permissions.", "error");
+				} catch (error) {
+					const reason = error instanceof Error ? error.message : String(error);
+					ctx.ui.notify(`Could not save dynamic effects in ${join(stateDir(), "config.json")}: ${reason}`, "error");
 					return;
 				}
 				dynamicEffects = next;
@@ -1417,7 +1496,7 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 			if (command === "quota") {
 				if (!ctx.hasUI || ctx.mode !== "tui") return;
 				if (!quotaOn) {
-					ctx.ui.notify("Subscription quota tracking is disabled.", "info");
+					ctx.ui.notify('Subscription quota is off. Remove PI_1337_QUOTA=off or "quota": false from config.json to track it.', "info");
 					return;
 				}
 				// Recheck expiry on demand, even if the status row is hidden or narrow.
@@ -1457,7 +1536,7 @@ export default function pi1337(pi: ExtensionAPI, writeClipboard = copyToClipboar
 					await writeClipboard(text);
 					ctx.ui.notify("pi-theme-1337: input copied", "info");
 				} catch {
-					/* cosmetic */
+					ctx.ui.notify("pi-theme-1337: could not copy the input", "warning");
 				}
 			},
 		});

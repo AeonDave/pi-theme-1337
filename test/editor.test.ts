@@ -837,7 +837,7 @@ test("status keeps the repository basename ahead of provider detail at narrow an
 	}
 });
 
-test("steady-state spinner renders reuse the base editor layout", () => {
+test("spinner frames repeat the same rows, and the mouse reaches the base editor in its own viewport", () => {
 	const ctx = {
 		cwd: "C:\\work\\repo",
 		model: { id: "claude-opus-4-8", provider: "claude-pro-max-native" },
@@ -868,12 +868,10 @@ test("steady-state spinner renders reuse the base editor layout", () => {
 	})(tui, editorTheme, { matches: () => false } as unknown as KeybindingsManager);
 	editor.setText("a long enough steady-state prompt to exercise wrapping and framing");
 
-	const originalRender = CustomEditor.prototype.render;
 	const hostMouse = CustomEditor.prototype as unknown as {
 		handleMouse?: (event: TuiMouseEvent) => TuiMouseEventResult | undefined;
 	};
 	const originalMouse = hostMouse.handleMouse;
-	let baseRenders = 0;
 	let mouseCalls = 0;
 	let lastMouseEvent: unknown;
 	let wideMouseEvent: TuiMouseEvent | undefined;
@@ -892,23 +890,18 @@ test("steady-state spinner renders reuse the base editor layout", () => {
 		}) as TuiMouseEvent;
 	const selectionEvent = (type: "drag" | "release", x: number, width: number): TuiMouseEvent =>
 		({ type, button: "left", x, y: 0, width, height: 24, screenX: x, screenY: 0 }) as TuiMouseEvent;
-	CustomEditor.prototype.render = function (width: number): string[] {
-		baseRenders++;
-		return originalRender.call(this, width);
-	};
 	hostMouse.handleMouse = (event: TuiMouseEvent) => {
 		mouseCalls++;
 		lastMouseEvent = event;
 		return undefined;
 	};
 	try {
-		for (let i = 0; i < 20; i++) editor.render(120);
-		assert.equal(baseRenders, 1, "spinner-only redraws should not relayout unchanged editor text");
-		assert.ok((editor.render(120)[1] ?? "").includes("⠹"), "working spinner stays visible when no user reply is pending");
+		const first = editor.render(120);
+		for (let i = 0; i < 20; i++) assert.deepEqual(editor.render(120), first);
+		assert.ok((first[1] ?? "").includes("⠹"), "working spinner stays visible when no user reply is pending");
 		for (const type of ["drag", "release"] as const) {
 			editor.handleMouse(selectionEvent(type, 17, 120));
-			editor.render(120);
-			assert.equal(baseRenders, 1, `${type} must preserve the cached layout when Pi leaves it unhandled`);
+			assert.deepEqual(editor.render(120), first, type);
 		}
 		editor.setText("changed prompt");
 		editor.render(120);
@@ -922,17 +915,15 @@ test("steady-state spinner renders reuse the base editor layout", () => {
 			assert.equal((lastMouseEvent as TuiMouseEvent).width, width, `width ${width}: base viewport must match render`);
 		}
 	} finally {
-		CustomEditor.prototype.render = originalRender;
 		hostMouse.handleMouse = originalMouse;
 	}
-	assert.equal(baseRenders, 7, "editor mutations and narrow fallback should trigger fresh base layouts");
 	assert.equal(mouseCalls, 7, "click, drag, and release events must still reach the base editor");
 	// Only x/width are translated into the raw-editor viewport. screenX/screenY
 	// stay absolute terminal coordinates for renderer hit testing.
 	assert.equal(wideMouseEvent?.x, 4, "framed x must be translated for the base editor");
 	assert.equal(wideMouseEvent?.width, 94, "framed width must be the raw-editor viewport");
 	assert.equal(wideMouseEvent?.screenX, 17, "screenX must stay absolute");
-	assert.equal(editor.render(120).some((line) => line.includes("changed prompt")), true, "editor mutations invalidate the cached layout");
+	assert.equal(editor.render(120).some((line) => line.includes("changed prompt")), true, "a changed prompt shows on the next frame");
 });
 
 test("real Pi ruler and editor preserve three-cell Skynet geometry and mouse viewport", () => {
@@ -1214,33 +1205,22 @@ test("the run clock reads Working… with a dim elapsed time in the workspace's 
 	assert.equal(calls, 0);
 });
 
-test("the run clock arriving, advancing and yielding to a tool label never re-renders the base editor", () => {
+test("the run clock arrives, advances and yields to a tool label from one frame to the next", () => {
 	let current: Activity | undefined;
 	const { status } = statusFixture({ working: true, activity: () => current });
-	const originalRender = CustomEditor.prototype.render;
-	let baseRenders = 0;
-	CustomEditor.prototype.render = function (width: number): string[] {
-		baseRenders++;
-		return originalRender.call(this, width);
-	};
-	try {
-		const shown: string[] = [];
-		for (const next of [
-			undefined,
-			{ label: "Working…", more: 0, elapsedMs: 3_000, run: true as const },
-			{ label: "Working…", more: 0, elapsedMs: 45_000, run: true as const },
-			{ label: "Running npm test…", more: 0, elapsedMs: 600 },
-			{ label: "Working…", more: 0, elapsedMs: 52_000, run: true as const },
-			undefined,
-		]) {
-			current = next;
-			shown.push(/│ (.*?) {2}/.exec(stripAnsi(status(140)))![1]!);
-		}
-		assert.deepEqual(shown, ["/work/repo · main · review", "Working… 3s", "Working… 45s", "Running npm test…", "Working… 52s", "/work/repo · main · review"]);
-		assert.equal(baseRenders, 1, "only the first frame lays the input out; the overlay repaints over the cached raw lines");
-	} finally {
-		CustomEditor.prototype.render = originalRender;
+	const shown: string[] = [];
+	for (const next of [
+		undefined,
+		{ label: "Working…", more: 0, elapsedMs: 3_000, run: true as const },
+		{ label: "Working…", more: 0, elapsedMs: 45_000, run: true as const },
+		{ label: "Running npm test…", more: 0, elapsedMs: 600 },
+		{ label: "Working…", more: 0, elapsedMs: 52_000, run: true as const },
+		undefined,
+	]) {
+		current = next;
+		shown.push(/│ (.*?) {2}/.exec(stripAnsi(status(140)))![1]!);
 	}
+	assert.deepEqual(shown, ["/work/repo · main · review", "Working… 3s", "Working… 45s", "Running npm test…", "Working… 52s", "/work/repo · main · review"]);
 });
 
 for (const persona of ["Elite", undefined]) {
@@ -1783,30 +1763,18 @@ test("effect rows open the editor block above the top border, leaving the frame 
 	const editor = effectFixture((width, rows) => { seen.push([width, rows]); return effect; });
 	const bare = effectFixture();
 	for (const each of [editor, bare]) each.setText(PROMPT);
-	const originalRender = CustomEditor.prototype.render;
-	let baseRenders = 0;
-	CustomEditor.prototype.render = function (width: number): string[] {
-		baseRenders++;
-		return originalRender.call(this, width);
-	};
-	try {
-		const plain = editor.render(120);
-		assert.deepEqual(plain, bare.render(120), "no effect rows: byte-identical to an editor without the hook");
-		assert.deepEqual(seen, [[120, 40]], "one read per render, with the render width and the terminal height");
-		const layouts = baseRenders;
-		for (const rows of [["  ▄▄██▄  ", "   █▀▀   "], ["      █  "], []]) {
-			effect = rows;
-			const framed = editor.render(120);
-			assert.deepEqual(framed.slice(rows.length), plain, `${rows.length} effect rows: the frame below stays byte-identical`);
-			assert.deepEqual(framed.slice(0, rows.length), rows);
-		}
-		assert.equal(baseRenders, layouts, "a changing effect never re-wraps the prompt");
-		editor.render(9);
-		assert.deepEqual(editor.render(9), bare.render(9), "the narrow fallback carries no effect rows");
-		assert.equal(seen.length, 4, "one read per framed render, none in the fallback");
-	} finally {
-		CustomEditor.prototype.render = originalRender;
+	const plain = editor.render(120);
+	assert.deepEqual(plain, bare.render(120), "no effect rows: byte-identical to an editor without the hook");
+	assert.deepEqual(seen, [[120, 40]], "one read per render, with the render width and the terminal height");
+	for (const rows of [["  ▄▄██▄  ", "   █▀▀   "], ["      █  "], []]) {
+		effect = rows;
+		const framed = editor.render(120);
+		assert.deepEqual(framed.slice(rows.length), plain, `${rows.length} effect rows: the frame below stays byte-identical`);
+		assert.deepEqual(framed.slice(0, rows.length), rows);
 	}
+	editor.render(9);
+	assert.deepEqual(editor.render(9), bare.render(9), "the narrow fallback carries no effect rows");
+	assert.equal(seen.length, 4, "one read per framed render, none in the fallback");
 });
 
 test("a click under the effect rows lands where it would without them; the rows themselves only focus", () => {

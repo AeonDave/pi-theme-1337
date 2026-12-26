@@ -22,7 +22,7 @@
 
 import { recordOf, sanitizeInlineText, textOf } from "./format.ts";
 import { splitCd } from "./shell-command.ts";
-import { toolWords } from "./tool-lexicon.ts";
+import { isShellTool, toolWords } from "./tool-lexicon.ts";
 
 /** A running call worth naming, ready for the status row. */
 export interface Activity {
@@ -61,14 +61,15 @@ function bounded(value: unknown): string {
 	return last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut;
 }
 
-/** First meaningful command line: blank and `#` comment lines skipped, a leading `cd` dropped. */
-function commandTarget(command: unknown): string {
+/** First meaningful command line: skip blank and `#` comment lines, drop a leading `cd` only in bash. */
+function commandTarget(command: unknown, bash: boolean): string {
 	const text = bounded(command);
-	for (const raw of (splitCd(text)?.rest ?? text).split("\n")) {
+	const script = bash ? splitCd(text)?.rest ?? text : text;
+	for (const raw of script.split("\n")) {
 		// Judge the line as it would display: a row of bare controls is as blank as whitespace.
 		const line = sanitizeInlineText(raw);
 		if (!line || line.startsWith("#")) continue;
-		return splitCd(line)?.rest ?? line;
+		return bash ? splitCd(line)?.rest ?? line : line;
 	}
 	return "";
 }
@@ -85,9 +86,8 @@ function quoted(pattern: unknown): string {
 }
 
 function targetOf(toolName: string, args: Record<string, unknown>): string {
+	if (isShellTool(toolName)) return commandTarget(args.command, toolName === "bash");
 	switch (toolName) {
-		case "bash":
-			return commandTarget(args.command);
 		case "read":
 		case "edit":
 		case "write":

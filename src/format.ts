@@ -245,16 +245,6 @@ export function recordOf(value: unknown): Record<string, unknown> {
 }
 
 /**
- * The git-branch suffix for the status row's workspace segment: " · main", or
- * "" when there's no branch to show (outside a repo, or footer data not yet
- * captured). Pi reports detached HEAD as the literal branch "detached".
- */
-export function branchLabel(branch: string | null | undefined): string {
-	const safe = branch ? sanitizeInlineText(branch) : "";
-	return safe ? ` · ${safe}` : "";
-}
-
-/**
  * What submitting the buffer would do with a shell command: nothing ("none"),
  * run it and hand its output to the model ("context", a leading `!`), or run
  * it and keep the output out of the model's context ("excluded", a leading

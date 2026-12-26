@@ -15,15 +15,17 @@ The default file is `~/.pi/agent/1337-theme/config.json`. Pi's `PI_CODING_AGENT_
 }
 ```
 
-Missing or invalid files fall back to defaults. Unknown keys and values with the wrong type are ignored. Environment values take precedence over their matching file settings.
+Missing or invalid files fall back to defaults. Unknown keys and values with the wrong type are ignored. Environment values take precedence over their matching file settings. A misspelled `on`/`off` value, width or status style falls back to the file. `PI_1337_THEME`, `PI_1337_BG`, `PI_1337_COPY_KEY` and `PI_1337_THINKING_LABEL` replace the file value whenever they are set, even when empty or misspelled.
+
+After editing `config.json`, run `/reload`. A running Pi keeps the environment it started with, so restart it after changing a variable.
 
 | Environment variable | File key | Default | Behavior |
 | --- | --- | --- | --- |
-| `PI_1337_DISABLE` | `disable` | off | Any non-empty value disables the extension. |
+| `PI_1337_DISABLE` | `disable` | off | Any non-empty value disables the extension, including `/theme-1337` and the copy key. `off` enables it even with `"disable": true` in the file. |
 | `PI_1337_POLISH` | `polish` | on | Set `off` to keep Pi's standard tool renderers; `on` enables compact tool rows and previews. |
 | `PI_1337_ACTIVITY` | `activity` | on | Set `off` to stop naming long-running tools in the status row and to hide the run clock (`Working… 45s`). Read when the extension loads. |
 | `PI_1337_GROUPS` | `groups` | on | Set `off` to keep one transcript row per tool call; `on` folds runs of three or more settled read/search/list rows into one tally row. Needs `PI_1337_POLISH`; read when the extension loads. |
-| `PI_1337_THEME` | `theme` | on | Select a palette, use `off` to keep the current Pi theme, or leave unset to respect Pi's bundled `/settings` choice. All bundled palettes are dark: on a light Pi theme the package keeps that theme unless a palette is set here or `PI_1337_THEME` is `on`. |
+| `PI_1337_THEME` | `theme` | on | Select a palette, use `off` to keep the current Pi theme, or leave unset to respect Pi's bundled `/settings` choice. All bundled palettes are dark: on a light Pi theme the package keeps that theme unless a palette is set here or `PI_1337_THEME` is `on`. The same holds for a `light/dark` pair in Pi's settings. |
 | `PI_1337_COPY_KEY` | `copyKey` | `alt+c` | Set the key chord used to copy the editor's logical buffer. An empty value disables it. |
 | `PI_1337_MAX_WIDTH` | `maxWidth` | 100 | Widest framed editor box in columns; `0` or `full` removes the cap. Values below 40 are raised to 40 and invalid values are ignored. Read when the extension loads. |
 | `PI_1337_SUMMARY` | `summary` | on | Appends one summary row when a run that used tools, was interrupted or failed settles; `off` writes none and hides existing ones. The row is a custom session entry: it never reaches the model and stays in the session file. Read when the extension loads. |
@@ -36,7 +38,7 @@ Missing or invalid files fall back to defaults. Unknown keys and values with the
 | `PI_1337_DOOM_FIRE` | `doomFire` | on | Show [effort-scaled fire](theme-motion.md#doom-fire) above the editor during runs in `1337-doom` only. Wind follows optional pi-persona background counts. `off` hides the fire without changing the spinner or palette. Read at load. |
 | `PI_1337_DRAFT_TOKENS` | `draftTokens` | off | Approximate size of long text drafts, using Pi's estimator and expanded pasted text; shown only when idle. |
 | `PI_1337_THINKING_LABEL` | `thinkingLabel` | `∴ thinking` | Set the collapsed thinking label. |
-| `PI_1337_BG` | `background` | theme | Set `on`/`auto` to use the palette background, `off` to leave the terminal unchanged, or a hex color such as `#101820`. |
+| `PI_1337_BG` | `background` | theme | Set `on`/`auto` to use the palette background, `off` to leave the terminal unchanged, or a hex color such as `#101820`. Any other value leaves the terminal unchanged. |
 | `PI_1337_STATE_DIR` | — | `<agent-dir>/1337-theme` | Set the directory containing `config.json`. |
 
 ### Dynamic effects
@@ -57,6 +59,8 @@ a symlink or malformed JSON.
 
 Choose any bundled palette in `/settings`. Pi remembers your choice. With `PI_1337_THEME` unset, the `theme` value in `config.json` seeds startup only when no bundled palette is already selected. An explicit `PI_1337_THEME` palette alias or full name pins that palette. `on` uses the current bundled choice or the default green palette. `off` leaves the current Pi theme in place while the editor redesign remains active.
 
+If Pi's `theme` setting is a pair such as `light/dark`, Pi follows the terminal's appearance and the package leaves the pair alone. Name a palette inside the pair to use it for one half: `light/1337-ice`. Selecting a palette here or with `PI_1337_THEME` replaces the pair in Pi's settings.
+
 Use any [bundled name](../README.md#palettes) with or without the `1337-` prefix. For instance, `cosmic-dark` and `1337-cosmic-dark` select the same palette. The aliases `green` and `blue` select `1337` and `1337-cyber` respectively.
 
 ## Status presentation
@@ -69,7 +73,7 @@ With `draftTokens: true`, a draft of at least 256 estimated tokens shows a whole
 
 The header follows live palette changes and uses the editor's width cap and margins. Toggling the redesign off restores Pi's header if ours still owns the slot; a header installed later by another extension is left alone. Pi exposes no getter for a previously installed custom header, so an earlier extension's header cannot be restored automatically. Disable our header when another extension should own it.
 
-These settings are read when the extension loads; use `/reload` after changing them.
+These settings are read when the extension loads.
 
 ## Activity label and tool grouping
 
@@ -84,6 +88,8 @@ When the current provider reports subscription usage, the status row shows it be
 Use `/theme-1337 quota` to see all reported windows without toggling the redesign. For example, `wk 81%` in the frame means **81% used**, or about 19% remaining. The command checks expiry even when the row is too narrow and flags older readings as stale. It makes no network requests.
 
 **OpenAI sign-in matters.** Pi's `openai` provider with direct ChatGPT sign-in is different from `openai-codex`. In a successful direct response we observed neither quota headers nor a rate-window event. OpenAI [does not currently support a remaining-quota query for that login](https://github.com/openai/sign-in-with-chatgpt-devkit/issues/3#issuecomment-5936080960). The command points to [ChatGPT Settings → Usage](https://chatgpt.com/settings/usage) when no percentages are available or a limit is reached. A limit can apply to the app rather than the whole plan. Session tokens, context percentages and API throughput limits do not measure weekly allowance.
+
+With Radius, the same place names the credits that paid for the model's last answer, as Pi's own footer does: `sub` for membership credits, `payg` for pay-as-you-go.
 
 Anthropic can report the weekly window in its response headers. Codex can report durations and percentages via `x-codex-*` headers or a `codex.rate_limits` event. Providers that report nothing leave the row unchanged. A generic rate-limit error is not treated as a subscription limit. The plan, the absolute limit and when a `limit` lifts are not known.
 
@@ -112,7 +118,7 @@ Selecting a different palette in `/settings` loads its sidecar. After editing a 
 
 ### Background tint
 
-Tint is off unless enabled by a config value or the active theme sidecar. `PI_1337_BG` or the `background` setting overrides the sidecar: `on`/`auto` uses the palette's `void` color, a valid `#rgb` or `#rrggbb` sets an explicit tint, and `off` disables tinting. The extension resets the tint when its redesign is turned off or Pi shuts down.
+Tint is off unless enabled by a config value or the active theme sidecar. `PI_1337_BG` or the `background` setting overrides the sidecar: `on`/`auto` uses the palette's `void` color, a valid `#rgb` or `#rrggbb` sets an explicit tint, and `off` or anything else disables tinting. The extension resets the tint when its redesign is turned off or Pi shuts down.
 
 ### Optional avatar
 

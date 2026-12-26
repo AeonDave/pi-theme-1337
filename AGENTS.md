@@ -21,6 +21,7 @@ pi-1337/
 │   ├── 1337-cosmic-dark.json # lilac + rose and cyan syntax on blue-black
 │   ├── 1337-poison.json  # toxic green/orchid mix   │
 │   ├── 1337-magma.json   # molten coral/orange + cyan│
+│   ├── 1337-doom.json    # sand on olive steel, rust orange + acid green
 │   ├── 1337-fallout.json # radioactive Pip-Boy lime │
 │   ├── 1337-skynet.json  # Terminator 2 warm-white HUD on red-tinted black
 │   ├── 1337-skynet-dark.json # red-on-near-black sibling                      ┘
@@ -35,7 +36,7 @@ pi-1337/
 │   ├── git-status.ts  # pure: NUL-delimited porcelain parser, counts only
 │   ├── git-status-cache.ts # injected async reader, TTL/coalescing/generation guards, no timer
 │   ├── git-status-reader.ts # bounded cancellable Git execution through pi.exec
-│   ├── frame.ts        # pure: frameEditor / layoutRow / isRuleLine (drops Pi's rules, builds the rounded box, hangs the model label in its top edge)
+│   ├── frame.ts        # pure: layoutFrame / layoutRow / isRuleLine (drops Pi's rules, builds the rounded box, hangs the model label in its top edge)
 │   ├── format.ts       # pure: sanitizers / shortCwd / cleanModel / costTotal / formatCost / formatRunDelta / formatContextWindow / parseBackgroundStatus
 │   ├── tool-lexicon.ts # pure: the one vocabulary for built-in tools (row title, status verb, tally clause)
 │   ├── shell-command.ts # pure: a bash command's leading `cd`, and whether its exit code 1 means "no matches"
@@ -45,14 +46,21 @@ pi-1337/
 │   ├── tool-activity.ts # pure: tool events → the status row's "Running npm test…" label, and the run clock ("Working… 45s")
 │   ├── run-summary.ts  # pure: per-run collector (files, lines, commands, outcome, model time, output tokens) + the end-of-run row
 │   ├── terminal-title.ts # pure: run state → terminal title text, and Pi's default title rebuilt
-│   ├── quota.ts        # pure: subscription quota from response headers, the Codex stream event and the usage-limit error → the status row's view
+│   ├── quota.ts        # pure: subscription quota and Radius credits from response headers, the Codex stream event and the usage-limit error → the status row's view
 │   ├── diff-spans.ts   # pure: bounded changed-span comparison for replacement lines
 │   ├── width.ts        # measurement seam: useTerminalMetrics + box geometry (+ pure fallback)
 │   ├── background.ts   # pure: OSC 11 tint build/reset + hex normalize/resolve (opt-in terminal bg)
 │   ├── avatar.ts       # pure: parse/select optional user-configured avatar frames
 │   ├── spinner.ts      # pure: validated text-motion profiles and frame selection
+│   ├── code-cards.ts, user-card.ts # pure: the code card and the sent-prompt frame
+│   ├── selection-rows.ts # pure: painted rows → logical lines and copy offsets
+│   ├── code-card-renderer.ts # capability-checked Markdown adapter: paints cards, builds a copy map on demand
+│   ├── mouse-copy.ts   # capability-checked fullscreen selection adapter
+│   ├── code-card-hook.ts, code-card-contract.ts # reversible prototype hook; shared types
+│   ├── effect-strip.ts # pure: half-block painter, effort ramp, viewport limits
+│   ├── dynamic-effects.ts, palette-effects.ts, doom-fire.ts, diagnostic-hud.ts # pure: the palettes' effects
 │   ├── redraw-guard.ts # reversible stderr observer → coalesced full TUI redraw (never alters bytes)
-│   └── config.ts       # env-driven config (PI_1337_*)
+│   └── config.ts       # env-over-file settings (PI_1337_*, config.json) and the startup palette
 └── test/
     ├── width.test.ts     # width math (ANSI-aware, emoji = 2 cols)
     ├── format.test.ts    # path + model + context formatting, sanitizer grammar properties
@@ -71,6 +79,12 @@ pi-1337/
     ├── tool-wiring.test.ts   # resolver registration + event-fed folding through index.ts
     ├── diff-spans.test.ts    # changed-span comparison bounds
     ├── diff-host.test.ts     # edit previews against the host's recorded diff format
+    ├── code-cards.test.ts, code-card-renderer.test.ts # card geometry; the Markdown adapter on Pi's real component
+    ├── mouse-copy.test.ts    # copies through Pi's real fullscreen selection
+    ├── effects: doom-fire.test.ts, dynamic-effects.test.ts
+    ├── status row: status-style.test.ts, draft.test.ts, git-status.test.ts, git-status-reader.test.ts
+    ├── header.test.ts, header-controller.test.ts # startup header and its slot
+    ├── chrome-wiring.test.ts # header, Git, draft meter and copy shortcut through index.ts
     ├── activity.test.ts      # run lifecycle through index.ts: spinner, avatar, prompts, compaction, label, quota events, a displaced editor
     ├── lifecycle.test.ts     # apply/clear reversibility, theme ownership, the shared editor slot, shutdown
     ├── config.test.ts    # env-over-file settings, toggles, copy shortcut
@@ -101,9 +115,9 @@ drawn *inline* as inverse-video text), a bottom `─` rule, then autocomplete ro
    gutter of `1 + spinnerColumns` (one to three indicator cells). This width is
    reserved even when idle or waiting; two-row profiles also reserve a
    `1 + spinnerColumns` status-row slot (four cells for Skynet), included in the
-   gauge-fit budget. Render caching and mouse
+   gauge-fit budget. Rendering and mouse
    mapping use the same input-width helper, so activity never reflows the buffer;
-3. hands the raw lines to `frameEditor` (pure), which drops the two rules, wraps
+3. hands the raw lines to `layoutFrame` (pure), which drops the two rules, wraps
    the content lines in `│` rails with fixed-width side gutters (prompt `›` +
    spinner on row 0), caps them with a clean rounded `╭─╮`/`╰─╯` outline, and
    left-pads every line by `leftMargin`. The status row is inside the box when
@@ -181,19 +195,21 @@ box **and** the fixed prompt gutter shift it correctly — no cursor math needed
   that disagree with each other: 0.83.0 reads `का` as one column, current pi-tui
   as two, and the box is exact on both because it is laid out with the same
   ruler that paints it.
-- **Render-only presentation with transparent cache invalidation.** `FramedEditor`
-  extends `CustomEditor` and caches the base editor's raw layout across
-  spinner-only redraws; its `invalidate`/input/text/padding overrides only drop
-  that cache and forward to the base class. The public autocomplete provider's
-  `applyCompletion` also invalidates the layout and draft estimate, since Pi can
-  resolve a unique Tab match after a paint. A bare narrow render drops the framed
-  layout so Pi restores its mouse coordinates when the terminal widens.
+- **Render-only presentation.** `FramedEditor` extends `CustomEditor` and asks
+  it for its rows on every frame: since 1.11 Pi keeps the wrapped layout itself
+  (0.02 ms for a 1,000-line prompt), so never cache those rows here again. The
+  `invalidate`/input/text/padding overrides only drop what describes the draft
+  (its shell mode, size label and the painted rows a mouse copy maps) and forward
+  to the base class. The public autocomplete provider's `applyCompletion` drops
+  them too, since Pi can resolve a unique Tab match after a paint. Pi fills the
+  prompt history of the editor mounted before extensions start, so the
+  constructor adds the session's user messages with `addToHistory`.
   The palette's dynamic effect opens the editor's block: `FramedEditor.render`
   calls `getEffectRows(width, terminalRows, availableRows)` once per framed render and puts the rows
   above the top border. It is never a `setWidget`: Pi orders above-editor widgets
   by registration, with no priority, so a todos or agents list registered later
   would come between a separate widget and the box. The pure effect modules
-  style and bound the rows; they never enter the base editor's raw layout, and a
+  style and bound the rows; they never enter the base editor's rows, and a
   missing hook or the narrow fallback renders exactly as before. `handleMouse`
   shifts `y` by the height the last render painted at that width (not a tick that
   has not been painted yet; a width never painted shifts nothing), so a click
@@ -331,7 +347,7 @@ box **and** the fixed prompt gutter shift it correctly — no cursor math needed
   sibling count (`Running npm test… 14s +2`); the count yields first, then the
   time, and the label trims last, to no fewer than `ACTIVITY_MIN_COLUMNS`
   (`Running…`); with fewer cells the workspace keeps its place. It starts no timer — the spinner's repaint
-  reveals it — and the raw-render cache is untouched. Compaction is not
+  reveals it. Compaction is not
   labelled; Pi's own indicator owns that.
   When no call is named, the same slot carries the run clock: once the run has
   lasted three seconds (`RUN_CLOCK_GRACE_MS`) it reads `Working… 45s`, the
@@ -350,7 +366,7 @@ box **and** the fixed prompt gutter shift it correctly — no cursor math needed
   `session_start` stops it. A run that began with the redesign on keeps its
   clock across a toggle off and on. It is the tool label's overlay, so the
   right group stays byte-identical, it starts no timer (the spinner's repaint
-  advances it) and the raw-render cache is untouched. It never enters the
+  advances it). It never enters the
   terminal title, which stays `● Working — …`. `PI_1337_ACTIVITY=off` (config
   `activity:false`) hides the label and the clock.
 - **The cost is an estimate, and it is the same sum Pi's footer makes.**
@@ -367,7 +383,12 @@ box **and** the fixed prompt gutter shift it correctly — no cursor math needed
   total that rounds to zero. The session-entry sum is cached on agent, turn
   and session events; the empty footer's render compares the raw
   `persona-cost` string and, on a change, recomputes from the cached sum and
-  requests one repaint — render never walks the session. The run delta is the
+  requests one repaint — render never walks the session. Usage recorded between
+  runs (cache warming, `pi.appendUsage`) has no event: the same pass compares
+  `getLeafId()` and, when it moved outside a run, a microtask refreshes once.
+  The run delta keeps the entry sum taken at settlement, also when the run settles
+  while toggled off, so later usage never joins it; `persona-cost` still does.
+  The run delta is the
   current total minus the total when the run began: it shows as `+$x.xx` once
   a cent prints, stays after settlement until the next run, and resets on
   every `session_start`. A run begins at the first `agent_start` after a
@@ -443,6 +464,12 @@ box **and** the fixed prompt gutter shift it correctly — no cursor math needed
     answer (an error or an interrupted attempt says nothing about the account
     and leaves it), or the two-misses rule. Each such error restarts the
     miss count, so the mark holds across retries.
+  - *Radius credits.* Pi's `pi-messages` api reports no window but, in
+    `x-radius-credit-pool`, which credits paid: `plan` shows as `sub`, `payg` as
+    `payg`, the words of Pi's footer. The item takes the quota slot as a calm
+    ornament and is never attached to the cost. As in the host, only the latest
+    2xx of the session counts, whatever provider gave it: one without the
+    header clears the label, which shows only for its own provider AND model. `limit` replaces it.
   - *Events, not timers.* Handlers are synchronous, constant-time, wrapped so
     they cannot throw (pi-ai awaits `after_provider_response` before it reads
     the stream) and do nothing outside the TUI. They keep recording while the
@@ -455,7 +482,7 @@ box **and** the fixed prompt gutter shift it correctly — no cursor math needed
     Anthropic's unified headers (weekly window only), and the OpenAI
     usage-limit error. Implemented from the official client's format and
     Pi's own fixture, not yet seen live here: the Codex headers and stream
-    event, and Anthropic's five-hour headers. Providers that report nothing
+    event, Anthropic's five-hour headers and Radius's credit header. Providers that report nothing
     (`openai-completions` routes such as z.ai, OpenRouter) show nothing.
     Unknown by construction: the plan, the absolute limit, what a percent is
     of, other windows (model-scoped weekly, overage), and when a `limit`
@@ -595,6 +622,14 @@ box **and** the fixed prompt gutter shift it correctly — no cursor math needed
   positive number of seconds within the host shell's own ceiling
   (2147483.647 s) is shown, spelled by `timeoutRung` to the millisecond —
   never the raw argument, and never in the status row.
+  The path of a read, edit, write or ls title links to its file through the
+  injected `linkPath` (index.ts, Pi's public `hyperlink`), after truncation and
+  from the raw argument; text and width never change. Pi does not export its path
+  resolver, so a path it would read in its own way (a URL, `/c/…` on Windows) or
+  one with control characters gets no link. Like Pi's rows, it links the spelling
+  given, also when a file tool then finds a Unicode variant of it. Tallies and the summary stay plain.
+  `powershell` shares bash's row through `isShellTool` with the title `PS>`;
+  `splitCd` and `foundNothing` stay bash-only, since quoting and exit codes differ.
   Tool words live once in `tool-lexicon.ts` (row title, status verb, tally
   clause) behind a Map — tool names are model-controlled, so never look one up
   on a plain object.
@@ -620,10 +655,20 @@ box **and** the fixed prompt gutter shift it correctly — no cursor math needed
   run renders the tally, and a call still running keeps its own row. Failed calls and calls with image payloads keep their own
   rows and are not counted (the host paints images outside our shell — hiding
   the row would orphan them). The tally counts distinct paths and patterns, not
-  calls: paging one file three times reads `Read 1 file`. A left click on the
+  calls: paging one file three times reads `Read 1 file`. `pathKey` is the one
+  identity for the tally and the run summary: from the raw path, never its label,
+  resolved lexically, with `\` and case folded only under a Windows cwd. A path
+  over 512 units has no key: it counts on its own and is never named by a prefix. A left click on the
   tally, or on any row of a run, unfolds that run for good — the host expands
   only the clicked row, and a row the user opened must never strand its siblings
   behind a tally nothing renders. Ctrl+O (`context.expanded`) renders every row.
+  Only live rows (`context.executionStarted`) take part. Pi can rebuild the chat
+  after a boundary compaction with no extension event: a replayed row's first
+  result unfolds and closes its run, once, and settles nothing. `apply()` resets
+  the registry, since calls made while the redesign was off were never announced. A tool-call ID used again unfolds the
+  old run and stays unfolded until the reset, so a row never hides because of
+  another call. Each row keeps the registry `generation` it was built in, since a
+  reset can leave it mounted.
   A row without a final result never folds, which also keeps HTML export whole:
   the exporter renders the call slot as partial and the result slot on its own.
   Whenever the host rebuilds the chat (resume, tree navigation, compaction) the
@@ -737,7 +782,10 @@ box **and** the fixed prompt gutter shift it correctly — no cursor math needed
   no sidecar exists. Read in `apply()` into `themeConfig` +
   `themeDir`, and re-read on a live `/settings` switch: Pi fires no theme event, so
   the empty footer's `render` (run every UI pass) performs only a cheap
-  `theme.sourcePath` compare. An actual change schedules one post-render
+  `theme.sourcePath` compare. An edit of the active file keeps that path, so the
+  footer's `invalidate()`, which Pi calls when colors change, marks the config
+  stale. Pi also invalidates for other reasons: files that read the same as before
+  repaint nothing and leave the spinner running. An actual change schedules one post-render
   microtask; only that task reloads the block, repaints the tint, swaps the
   avatar, and requests a full redraw. `clear()` invalidates a queued refresh.
 - **The editor slot is shared; only our own factory is ours to remove.** The
@@ -775,13 +823,16 @@ box **and** the fixed prompt gutter shift it correctly — no cursor math needed
   `apply()` — `/theme-1337` or `session_start` — installs it again, over
   whatever holds the slot then. `clear()` cancels a queued check.
 - **Never stomp a persisted palette.** `applyTheme` targets
-  `chooseStartupTheme(current, appearance)` (pure, in config.ts): an explicit
+  `chooseStartupTheme(current, appearance, pair)` (pure, in config.ts): an explicit
   `PI_1337_THEME` palette pin wins; otherwise Pi's current bundled palette (e.g.
   `1337-ice` picked via `/settings`) is kept. When Pi has no bundled choice, an
   unset env uses the config-file palette as a startup fallback; failing that, a
   current theme whose `appearance` is light is kept — every bundled palette is
-  dark, and a dark palette on a light terminal is unreadable — and only then
-  default green. An explicit env `on` skips the file fallback and applies green
+  dark, and a dark palette on a light terminal is unreadable — and so is a theme
+  Pi picked from a `light/dark` pair (`pi.getSettings().theme`), because
+  `setTheme(name)` saves one name over the pair and Pi stops following the
+  terminal; only then default green. `restoreTheme` leaves a pair chosen later
+  alone for the same reason, even while our palette is its active half. An explicit env `on` skips the file fallback and applies green
   even on a light theme: the user asked for it. This preserves live Pi selections
   across `/reload` without treating the config-file theme as a permanent pin.
   `/theme-1337` and shutdown both route through `clear()`, which also resets
@@ -911,6 +962,9 @@ box **and** the fixed prompt gutter shift it correctly — no cursor math needed
   poison siblings are intentionally other-hued, Skynet uses a warm-white HUD, and
   Skynet Dark retains its red family. Also enforce
   `toolDiffContext` contrast ≥4.5:1 on `toolSuccessBg`, not only `dim` contrast.
+  Pairs that must not look alike (`max` and the other thinking levels, strings and
+  the other syntax roles, success and body, added and unchanged lines, the success
+  and error boxes) have minimum distances there; see `docs/palette-design.md`.
 - **Current host.** Develop and qualify only against the latest installed Pi
   release. Keep both Pi development packages pinned to that exact matched
   version and host-provided packages as wildcard peers; wildcard peers do not

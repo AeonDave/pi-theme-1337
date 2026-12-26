@@ -1,6 +1,6 @@
 import { type GitStatus } from "./git-status.ts";
 
-export const DEFAULT_GIT_STATUS_TTL_MS = 1_000;
+const DEFAULT_GIT_STATUS_TTL_MS = 1_000;
 
 export type GitStatusReader = (cwd: string) => Promise<GitStatus | undefined>;
 export type GitStatusNotifier = (cwd: string, status: GitStatus | undefined) => void;

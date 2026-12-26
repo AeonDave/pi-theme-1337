@@ -8,7 +8,7 @@ Fifteen dark palettes for [Pi](https://pi.dev), from phosphor green to Doom’s 
 
 ## Install
 
-Tested with Pi 1.11.0. The package requires Node.js 22.19 or later.
+Tested with Pi 1.12.0. The package requires Node.js 22.19 or later.
 
 ```sh
 pi install npm:@aeondave/pi-theme-1337
@@ -40,8 +40,8 @@ With `pi-persona`, the first background task picks a wind direction. More tasks 
 - **A framed prompt.** The startup header shows the active palette and workspace. The top edge of the editor shows the model and its active thinking level. Each palette has its own spinner.
 - **Fullscreen navigation.** Matches use the palette's accent. Pi inverts the current one so you can follow it as you jump between results. A bright scrollbar thumb marks your position in the chat.
 - **A slim status row.** Colored text and thin chevrons sit directly on the terminal background. For example, `main › +1 › ~2 › ?1` means one staged entry, two modified entries and one untracked entry on `main`. Conflicts use `!`. A clean branch shows just its name.
-- **Session information at a glance.** The right side shows context usage, estimated cost and subscription quota when the provider reports it. While a tool runs, its name and elapsed time appear on the left (for example, `Running npm test… 14s`). As the terminal narrows, the row keeps the context percentage visible longest.
-- **A compact transcript.** Long paths shorten to keep the filename and read range visible. Three or more consecutive reads, searches or directory listings can fold into a single row. Click the tally to expand that group, or press `Ctrl+O` to expand all tools. Edit previews highlight changed spans, and failed calls stay visible. `cd web && npm test` reads `npm test · in web`, and an `rg` or `grep` command that finds nothing says `no matches` instead of failing.
+- **Session information at a glance.** The right side shows context usage, estimated cost and subscription quota when the provider reports it. While a tool runs, its name and elapsed time appear on the left (for example, `Running npm test… 14s`). As the terminal narrows, the row keeps the context percentage visible longest. The frame replaces Pi's footer, so status text from other extensions does not appear there.
+- **A compact transcript.** Long paths shorten to keep the filename and read range visible. In terminals that support links, click a path to open the file. Three or more consecutive reads, searches or directory listings can fold into a single row. Click the tally to expand that group, or press `Ctrl+O` to expand all tools. Edit previews highlight changed spans, and failed calls stay visible. `cd web && npm test` reads `npm test · in web`, and an `rg` or `grep` command that finds nothing says `no matches` instead of failing.
 - **An end-of-run summary.** After a run that used tools, the transcript can show `● Done in 2m 14s · edited 3 files +42 −7 · wrote 1 file · 1 command failed`. Expand it with `Ctrl+O` for per-file detail and timing. The terminal title shows when Pi is working or waiting for you.
 
 With `pi-persona`, the status row shows your active persona and the summary reports background work. Image reads keep Persona's inline preview. When graphics are unavailable, the row can suggest `show_image` if that tool is active.
@@ -91,8 +91,8 @@ and copying stay native. See [language detection, supported selections and limit
 
 - **Turn off the [dynamic effects](docs/theme-motion.md#dynamic-effects)** above the prompt with `/theme-1337 settings` → **Off**. This saves the choice for all 15 bundled palettes without turning off the spinner or changing your colors.
 - **Check subscription usage** with `/theme-1337 quota`. In the frame, `wk 81%` means 81% used. The command also shows the 19% remaining, even when the frame is too narrow. If direct ChatGPT sign-in reports no percentage, check [ChatGPT usage](https://chatgpt.com/settings/usage).
-- **Toggle the redesign** with `/theme-1337`. To use the palettes with your own editor and footer on every launch, set `"disable": true` in the config file and select a palette in `/settings`.
-- **Keep your current Pi theme** with `PI_1337_THEME=off` and use the framed editor. To pin a particular palette across sessions, set the variable to its name, such as `1337-skynet-dark`. Leave the variable unset to choose freely in `/settings`.
+- **Toggle the redesign** with `/theme-1337`. To use the palettes with your own editor and footer on every launch, set `"disable": true` in the config file and select a palette in `/settings`. This also removes `/theme-1337` and `Alt+C`.
+- **Keep your current Pi theme** with `PI_1337_THEME=off` and use the framed editor. To pin a particular palette across sessions, set the variable to its name, such as `1337-skynet-dark`. Leave the variable unset to choose freely in `/settings`. A light and dark pair chosen there stays as it is; to use a palette with one, name it in the pair, for example `light/1337-ice`.
 - **Copy your prompt** with `Alt+C`. The clipboard gets your original line breaks and the full text of folded pastes.
 
 ## Essential settings

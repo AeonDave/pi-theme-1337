@@ -2,7 +2,7 @@
  * FramedEditor — Pi's editor, re-housed in a centered rounded panel.
  *
  * It renders the real editor at a reduced inner width, then hands the raw lines
- * to `frameEditor` (pure) which drops Pi's open-sided rules and rebuilds a
+ * to `layoutFrame` (pure) which drops Pi's open-sided rules and rebuilds a
  * continuous rounded box with a left margin. The box is capped at `maxWidth`
  * and centered, so on a wide terminal there is breathing room on both sides.
  *
@@ -12,8 +12,7 @@
  * dedicated status row above the bottom edge carries where you are (workspace ·
  * branch · session, left) and the session's state (usage, cost estimate, run
  * delta, subscription quota, persona, right). All editing/keybinding behavior is the base `CustomEditor`'s — the
- * subclass only changes presentation and invalidates its transparent raw-layout
- * cache around state changes.
+ * subclass only changes presentation.
  */
 
 import {
@@ -150,6 +149,8 @@ export interface FramedEditorDeps {
 	getEffectRows?: (width: number, terminalRows: number, availableRows: () => number) => readonly string[];
 	/** Cheap render-time signal for state whose usual footer observer may be gone. */
 	onFrameRender?: () => void;
+	/** Prompts of the session, oldest first, that Up recalls. Pi gives them only to the editor mounted before extensions start. */
+	getPromptHistory?: () => readonly string[];
 	/** Hand the live TUI back so the spinner timer can request renders. */
 	bindTui: (tui: TUI) => void;
 	maxWidth: number;
@@ -157,22 +158,6 @@ export interface FramedEditorDeps {
 }
 
 class FramedEditor extends CustomEditor {
-	/**
-	 * Pi asks every component to render again for the 90 ms spinner tick. The
-	 * base editor has no render cache, so relaying that call would re-wrap and
-	 * re-measure the complete input on every tick even when no editor state
-	 * changed. Keep only the base editor's raw lines: the outer frame is still
-	 * rebuilt each time because its spinner/status chrome is live.
-	 */
-	private rawRenderCache:
-		| {
-			width: number;
-			terminalRows: number;
-			focused: boolean;
-			paddingX: number;
-			raw: string[];
-		}
-		| undefined;
 	private draftBashMode: BashInputMode | undefined;
 	private draftLabelCache: string | undefined;
 	/** Height on screen, not the target of an unpainted animation tick. */
@@ -184,11 +169,7 @@ class FramedEditor extends CustomEditor {
 	constructor(tui: TUI, theme: EditorTheme, keybindings: KeybindingsManager, private readonly deps: FramedEditorDeps) {
 		super(tui, theme, keybindings, { paddingX: 1 });
 		deps.bindTui(tui);
-	}
-
-	private invalidateRawRenderCache(): void {
-		this.rawRenderCache = undefined;
-		this.paintedDraft = undefined;
+		for (const prompt of deps.getPromptHistory?.() ?? []) this.addToHistory(prompt);
 	}
 
 	/** Called by fullscreen copy only. Never expand paste markers for a selection. */
@@ -225,6 +206,12 @@ class FramedEditor extends CustomEditor {
 		this.draftLabelCache = undefined;
 	}
 
+	/** The text may have changed other than through a key: neither the painted rows nor the derived labels describe it. */
+	private draftChanged(): void {
+		this.paintedDraft = undefined;
+		this.invalidateDraftCache();
+	}
+
 	private draftPresentation(idle: boolean): { bash: BashInputMode; label: string } {
 		const showMeter = idle && this.deps.draftTokens;
 		if (showMeter && this.draftLabelCache === undefined) {
@@ -246,10 +233,8 @@ class FramedEditor extends CustomEditor {
 		return { bash: this.draftBashMode, label: showMeter ? this.draftLabelCache ?? "" : "" };
 	}
 
-	/** State-changing editor APIs must invalidate the raw layout cache. */
 	override invalidate(): void {
-		this.invalidateRawRenderCache();
-		this.invalidateDraftCache();
+		this.draftChanged();
 		super.invalidate();
 	}
 
@@ -257,27 +242,23 @@ class FramedEditor extends CustomEditor {
 		// Pi dispatches app.message.copy synchronously inside handleInput.
 		// Keep the painted selection available to it, not to the next edit.
 		const paint = this.paintedDraft;
-		this.rawRenderCache = undefined;
 		this.invalidateDraftCache();
 		try { super.handleInput(data); }
 		finally { if (this.paintedDraft === paint) this.paintedDraft = undefined; }
 	}
 
 	override setPaddingX(padding: number): void {
-		this.invalidateRawRenderCache();
-		this.invalidateDraftCache();
+		this.draftChanged();
 		super.setPaddingX(padding);
 	}
 
 	override setText(text: string): void {
-		this.invalidateRawRenderCache();
-		this.invalidateDraftCache();
+		this.draftChanged();
 		super.setText(text);
 	}
 
 	override insertTextAtCursor(text: string): void {
-		this.invalidateRawRenderCache();
-		this.invalidateDraftCache();
+		this.draftChanged();
 		super.insertTextAtCursor(text);
 	}
 
@@ -290,18 +271,17 @@ class FramedEditor extends CustomEditor {
 			shouldTriggerFileCompletion: provider.shouldTriggerFileCompletion?.bind(provider),
 			applyCompletion: (...args) => {
 				const completion = provider.applyCompletion(...args);
-				this.invalidateRawRenderCache();
-				this.invalidateDraftCache();
+				this.draftChanged();
 				return completion;
 			},
 		});
 	}
 
 	/**
-	 * Forward mouse routing to the host implementation so a click that moves the
-	 * cursor cannot leave a spinner redraw on the old raw layout. Pi's screen-level text
-	 * selection owns press/drag/release on editor rows, so unhandled motion events
-	 * must not evict the unchanged layout cache.
+	 * Forward mouse routing to the host implementation. A click may move the
+	 * cursor and scroll, so the painted rows no longer describe the draft. Pi's
+	 * screen-level text selection owns press/drag/release on editor rows and still
+	 * needs them, so unhandled motion events keep the paint.
 	 */
 	handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
 		const base = (CustomEditor.prototype as unknown as {
@@ -318,7 +298,7 @@ class FramedEditor extends CustomEditor {
 		const mouse = event as { x?: unknown; width?: unknown };
 		if (typeof mouse.x !== "number" || typeof mouse.width !== "number") {
 			const result = base.call(this, event);
-			if (event.type === "click" || result !== undefined) this.invalidateRawRenderCache();
+			if (event.type === "click" || result !== undefined) this.paintedDraft = undefined;
 			return result;
 		}
 		const { fallback, boxWidth, leftMargin } = chooseBox(mouse.width, this.deps.maxWidth, this.deps.minMargin);
@@ -327,7 +307,7 @@ class FramedEditor extends CustomEditor {
 		const editorWidth = editorWidthFor(boxWidth, this.deps.spinnerColumns?.() ?? 1);
 		if (fallback || editorWidth < 4) {
 			const result = base.call(this, event);
-			if (event.type === "click" || result !== undefined) this.invalidateRawRenderCache();
+			if (event.type === "click" || result !== undefined) this.paintedDraft = undefined;
 			return result;
 		}
 		// The framed component is laid out at terminal width, while Editor.handleMouse
@@ -338,7 +318,7 @@ class FramedEditor extends CustomEditor {
 		const effect = this.paintedEffect?.width === mouse.width ? this.paintedEffect.height : 0;
 		const y = Number.isFinite(event.y) ? event.y - effect : 0;
 		const result = base.call(this, { ...event, x: mouse.x - frameLeft, width: editorWidth, y });
-		if (event.type === "click" || result !== undefined) this.invalidateRawRenderCache();
+		if (event.type === "click" || result !== undefined) this.paintedDraft = undefined;
 		return result;
 	}
 
@@ -385,37 +365,13 @@ class FramedEditor extends CustomEditor {
 		const spinnerColumns = this.deps.spinnerColumns?.() ?? 1;
 		const editorWidth = editorWidthFor(boxWidth, spinnerColumns);
 		if (fallback || editorWidth < 4) {
-			// The bare render changes Pi's wrap width and scroll offset for clicks.
-			// Returning to the frame must also restore those host-side coordinates.
-			this.invalidateRawRenderCache();
+			this.paintedDraft = undefined;
 			this.paintedEffect = undefined;
 			return super.render(width);
 		}
 
-		// Autocomplete suggestions can change asynchronously without changing the
-		// editor text, so let the base editor render freely while its menu is open.
-		// The normal steady state (including spinner-only redraws) reuses its raw
-		// layout and therefore avoids a full grapheme/wrap pass every 90 ms.
-		const paddingX = this.getPaddingX();
-		const canReuseRaw = !this.isShowingAutocomplete();
-		const cached = this.rawRenderCache;
-		const raw =
-			canReuseRaw &&
-			cached?.width === editorWidth &&
-			cached.terminalRows === this.tui.terminal.rows &&
-			cached.focused === this.focused &&
-			cached.paddingX === paddingX
-				? cached.raw
-				: super.render(editorWidth);
-		if (canReuseRaw && raw !== cached?.raw) {
-			this.rawRenderCache = {
-				width: editorWidth,
-				terminalRows: this.tui.terminal.rows,
-				focused: this.focused,
-				paddingX,
-				raw,
-			};
-		}
+		// Pi keeps the wrapped layout itself, so a spinner-only frame costs it next to nothing.
+		const raw = super.render(editorWidth);
 		if (raw.length < 2) {
 			this.paintedEffect = undefined;
 			this.paintedDraft = undefined;
@@ -535,7 +491,9 @@ class FramedEditor extends CustomEditor {
 		const quotaWindow = (window: QuotaViewWindow): string => dim(`${window.label} `) + theme.fg(
 			window.level === "critical" ? "error" : window.level === "warn" ? "warning" : window.aged ? "dim" : "muted", `${window.percent}%`);
 		// One window — the binding one — or `limit` in its place; and both windows.
-		const quotaOne = quota?.limit ? theme.fg("error", quota.limit) : quota?.one && quota.binding ? quotaWindow(quota.binding) : "";
+		// Radius has no windows: the credits that pay for the model take the slot.
+		const quotaOne = quota?.limit ? theme.fg("error", quota.limit) : quota?.one && quota.binding ? quotaWindow(quota.binding)
+			: quota?.credits ? muted(quota.credits) : "";
 		const quotaTwo = quota?.two ? quota.windows.map(quotaWindow).join(separator) : "";
 		// A hot window (or `limit`) is content and narrows with the core; a calm one is an ornament.
 		const quotaCore: 0 | 1 = quotaOne && quota?.hot ? 1 : 0;
@@ -661,7 +619,7 @@ class FramedEditor extends CustomEditor {
 		const lines = effect.length ? [...effect, ...framed] : framed;
 		this.paintedDraft = this.tui.mode === "fullscreen" ? {
 			width, lines, raw, top: effect.length + 1, left: leftMargin + 1 + GUTTER,
-			padding: Math.min(paddingX, Math.floor((editorWidth - 1) / 2)),
+			padding: Math.min(this.getPaddingX(), Math.floor((editorWidth - 1) / 2)),
 		} : undefined;
 		return lines;
 	}

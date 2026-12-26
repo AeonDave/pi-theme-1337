@@ -39,14 +39,14 @@ export function stateDir(): string {
 }
 
 /**
- * Pi's own agent directory: `PI_CODING_AGENT_DIR` env, else `~/.pi/agent`.
- *
- * REPLICATED rather than imported (same rationale as `pi-claude`): this module
- * deliberately imports nothing from Pi at runtime, and the helper is not part
- * of the extension API surface we can rely on across Pi versions.
+ * Pi's own agent directory. This module imports nothing from Pi at runtime, so
+ * index.ts installs Pi's resolver, which also expands `~` and Git Bash drive
+ * paths; the default is only the dependency-free fallback of the pure tests.
  */
-function agentDir(): string {
-	return process.env.PI_CODING_AGENT_DIR?.trim() || join(homedir(), ".pi", "agent");
+let agentDir = (): string => process.env.PI_CODING_AGENT_DIR?.trim() || join(homedir(), ".pi", "agent");
+
+export function useAgentDir(resolve: () => string): void {
+	agentDir = resolve;
 }
 
 /** Settings persisted in `<stateDir>/config.json`. Keys map 1:1 to the env vars. */
@@ -179,7 +179,7 @@ export function saveDynamicEffects(enabled: boolean): void {
 }
 
 /** The default bundled theme's name (registered via `pi.themes`). */
-export const THEME_NAME = "1337";
+const THEME_NAME = "1337";
 
 /** All bundled palettes — the set `/settings` can persist that we must respect. */
 export const BUNDLED_THEMES = [
@@ -210,8 +210,10 @@ function paletteFrom(value: string | undefined): string | undefined {
 	return isBundledTheme(name) ? name : undefined;
 }
 
+/** Any value of the variable disables, except `off`, which overrides the config file. */
 export function isDisabled(): boolean {
-	return !!process.env.PI_1337_DISABLE?.trim() || configFileSettings().disable === true;
+	const env = process.env.PI_1337_DISABLE?.trim().toLowerCase();
+	return env ? env !== "off" : configFileSettings().disable === true;
 }
 
 /**
@@ -244,11 +246,11 @@ function configPalette(): string | undefined {
 /**
  * The palette to apply at session start: an explicit environment pin wins;
  * otherwise Pi's current bundled palette is respected; otherwise a configured
- * config-file palette seeds startup; otherwise a light theme is kept as is;
- * otherwise default green. `appearance` is the current theme's (Pi's
- * `Theme.appearance`).
+ * config-file palette seeds startup; otherwise a light theme, or one Pi picked
+ * from the user's `light/dark` pair, is kept as is; otherwise default green.
+ * `appearance` is the current theme's (Pi's `Theme.appearance`).
  */
-export function chooseStartupTheme(current: string | undefined, appearance?: "light" | "dark"): string {
+export function chooseStartupTheme(current: string | undefined, appearance?: "light" | "dark", pair = false): string {
 	const pinned = envPalette();
 	if (pinned) return pinned;
 	// Pi's current bundled theme is its persisted /settings choice. The config
@@ -264,7 +266,8 @@ export function chooseStartupTheme(current: string | undefined, appearance?: "li
 	// Every bundled palette is dark and the tint is opt-in, so on a light theme
 	// (Pi picks `light` for a light terminal) switching would leave text
 	// unreadable. The chrome uses semantic tokens, so keep the user's theme.
-	if (appearance === "light" && current) return current;
+	// A pair is kept too: Pi saves a switched theme over it, for good.
+	if ((appearance === "light" || pair) && current) return current;
 	return THEME_NAME;
 }
 
@@ -381,7 +384,7 @@ export function draftTokensEnabled(): boolean {
 /** Box cap when nothing valid is configured: the redesign's original width. */
 export const DEFAULT_MAX_WIDTH = 100;
 /** A cap below this leaves too few columns for the input and its status row to read. */
-export const MIN_MAX_WIDTH = 40;
+const MIN_MAX_WIDTH = 40;
 
 /** `full`/`0` → no cap; a whole number of columns → itself (raised to the floor); anything else → undefined. */
 function parseMaxWidth(raw: number | string | undefined): number | undefined {

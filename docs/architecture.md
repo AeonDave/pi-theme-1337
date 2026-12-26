@@ -15,7 +15,8 @@ Pi extension API ─> index.ts ─> editor.ts ─> frame.ts
 | Area | Responsibility |
 | --- | --- |
 | `themes/*.json` | Color tokens for each palette. |
-| `src/index.ts` | Extension lifecycle, commands, theme switching, config, and spinner lifecycle. |
+| `src/index.ts` | Extension lifecycle, commands, theme switching, and spinner lifecycle. |
+| `src/config.ts` | Settings from the environment and `config.json`, and the startup palette. |
 | `src/editor.ts` | Custom editor wrapper that preserves Pi's editing and input behavior. |
 | `src/frame.ts` | Pure frame construction, status layout, and narrow-width degradation. |
 | `src/status-style.ts`, `src/draft.ts` | Pure status styling and approximate draft-label helpers. |
@@ -24,11 +25,12 @@ Pi extension API ─> index.ts ─> editor.ts ─> frame.ts
 | `src/git-status-cache.ts`, `src/git-status-reader.ts` | Event-driven cache with stale-result guards, and bounded/cancellable Pi execution. |
 | `src/format.ts` | Pure sanitizers and label, context, cost and run-delta formatting. |
 | `src/tool-activity.ts` | Pure status-row label naming a long-running tool call, and the run clock. |
+| `src/quota.ts` | Pure subscription quota and Radius credits from what providers send. |
 | `src/run-summary.ts` | Pure per-run collector and the end-of-run transcript row. |
 | `src/terminal-title.ts` | Pure terminal-title text for each run state. |
 | `src/width.ts` | Shared width measurement seam used by render modules. |
 | `src/code-cards.ts`, `src/user-card.ts`, `src/selection-rows.ts` | Pure code and sent-prompt frames, logical lines and selection offsets. |
-| `src/code-card-renderer.ts`, `src/mouse-copy.ts`, `src/code-card-hook.ts` | [Capability-checked Markdown and fullscreen selection adapters](code-cards.md#maintenance). |
+| `src/code-card-renderer.ts`, `src/mouse-copy.ts`, `src/code-card-hook.ts`, `src/code-card-contract.ts` | [Capability-checked Markdown and fullscreen selection adapters](code-cards.md#maintenance). |
 | `src/tool-view.ts`, `src/tool-adapter.ts` | Compact presentation for tool calls, results, and diffs. |
 | `src/shell-command.ts` | Pure reading of a bash command for display: its leading `cd`, and searches that found nothing. |
 | `src/tool-lexicon.ts` | The one vocabulary for built-in tools: row title, status verb, tally clause. |
@@ -54,9 +56,9 @@ requests the logical row map on demand, never on a spinner tick.
 
 The editor wrapper asks Pi's base editor to render at the space available inside the frame. A pure formatter removes the host's top and bottom rules, adds the rounded outline and side gutters, then centers the result. The prompt marker and spinner occupy reserved gutters; a status row appears inside the bottom edge when autocomplete is closed.
 
-The wrapper leaves editing, cursor handling, autocomplete, history, and keybindings to Pi. It uses Pi TUI's exported width functions so the measured frame matches the renderer that paints it. A dependency-free width fallback supports pure module tests.
+The wrapper leaves editing, cursor handling, autocomplete, history, and keybindings to Pi. On a resume or a reload Pi fills the prompt history of the editor mounted before extensions start, so a new framed editor adds the session's user messages itself. It uses Pi TUI's exported width functions so the measured frame matches the renderer that paints it. A dependency-free width fallback supports pure module tests.
 
-Status values are captured from Pi and extension status sources outside the render path, then formatted into the editor frame. The model identity sits in the top border's right end (`provider/model · level`, narrowing to `model · level` and then `model`). The status row has two groups — where you are on the left, the session's state on the right — and gives up space by meaning: the run's spend, the window denominator, the second quota window, the gauge and a calm quota first, then path detail and the session name, then cost, token count, persona and a quota above 70% (or `limit`), with the context percentage last. The left group gives up whole details, in the order session name, branch, path down to `…/basename`: a branch is an identifier and is shown whole or not at all, while a session name, being free text, may shorten to no fewer than ten columns (nine characters and `…`) before it goes. The activity label that borrows these cells shortens to no fewer than eight columns; with fewer, the workspace keeps its place. Context usage and cost are refreshed on agent, turn and session events, and once more when the first top-level tool call of a response starts: Pi has appended that response to the session by then, so a long call shows current figures. The prompt marker reads the buffer as Pi does: `!` makes it a `bashMode`-colored `$`, `!!` a `dim` one, because that command's output is kept out of the model's context.
+Status values are captured from Pi and extension status sources outside the render path, then formatted into the editor frame. The model identity sits in the top border's right end (`provider/model · level`, narrowing to `model · level` and then `model`). The status row has two groups — where you are on the left, the session's state on the right — and gives up space by meaning: the run's spend, the window denominator, the second quota window, the gauge and a calm quota first, then path detail and the session name, then cost, token count, persona and a quota above 70% (or `limit`), with the context percentage last. The left group gives up whole details, in the order session name, branch, path down to `…/basename`: a branch is an identifier and is shown whole or not at all, while a session name, being free text, may shorten to no fewer than ten columns (nine characters and `…`) before it goes. The activity label that borrows these cells shortens to no fewer than eight columns; with fewer, the workspace keeps its place. Context usage and cost are refreshed on agent, turn and session events, and once more when the first top-level tool call of a response starts: Pi has appended that response to the session by then, so a long call shows current figures. Between runs, Pi's cache warming and other extensions can record usage without an event. The footer compares the session's last entry ID on each pass and refreshes once after the render that saw it move. The prompt marker reads the buffer as Pi does: `!` makes it a `bashMode`-colored `$`, `!!` a `dim` one, because that command's output is kept out of the model's context.
 
 ## Subscription quota
 
@@ -68,6 +70,8 @@ Between the cost and the persona the status row shows the current provider's sub
 | Assistant message that ended in an error (`message_end`) | `errorMessage` containing the phrase `usage limit` | Observed on OpenAI's ChatGPT login, where it is the only signal: the response is a 200 with no quota headers. |
 | Response headers, `openai-responses` and `openai-codex-responses` | `x-codex-{primary,secondary}-used-percent` (a percent), `-window-minutes`, `-reset-at`, `-reset-after-seconds` | Implemented from the official client's format; not yet seen live. |
 | Raw stream event (`provider_stream_event`), `openai-codex-responses` | `codex.rate_limits` → `rate_limits.primary` / `.secondary` (`used_percent`, `window_minutes`, `reset_at`, `reset_after_seconds`) | Implemented from the shape Pi's own Codex stream test replays; not yet seen live. |
+
+Radius (`pi-messages`) reports no window, only the credits behind a response, in `x-radius-credit-pool`. The slot then reads `sub` or `payg`, the labels of Pi's own footer. As there, only the latest successful response counts, for the model that gave it. This follows Pi's source and has not been seen live.
 
 Other apis are not read, so providers that report nothing (z.ai, OpenRouter and other `openai-completions` routes) show nothing. The family is chosen by the model's api and only that family's exact header names count. Values must be strict numbers; nothing from a header, an event or an error message is printed — labels come from a canonical duration, and a declared length such as 299 or 10079 minutes snaps to the whole hour or day it lies within 5% of.
 
@@ -96,6 +100,10 @@ Third-party renderers keep their content. A non-built-in tool that defines both 
 A `bash` row that is still running shows the timeout the model chose, as stock Pi does: ` (timeout 30s)` after the title, one dim rung that is the first to yield and is gone with the final result. Only a finite, positive number of seconds within the host shell's ceiling is shown, spelled by the renderer; any other value prints nothing.
 
 A `bash` title starts at the command, not at a leading `cd`: `cd web && npm test` reads `$ npm test · in web`, without the folder when Pi already runs there. If a later step could run after a failed `cd` (`;`, a new line, `||`), the title stays as written. A single plain `rg` or `grep` that prints nothing and exits 1 reads `no matches` instead of a failure, in the row and in the run summary. Pipes, lists, comments, inverted or capped matches, unlisted long options, output and other exit codes stay errors. Expanding a row shows the command and result as they were, and the model's view does not change.
+
+`powershell` rows look like `bash` rows, titled `PS>`, but keep the command as written: a leading `cd` and empty searches are read for `bash` only.
+
+In terminals that support links, the path in a read, edit, write or list title opens the file, as in stock Pi. The link is added after the title is shortened, so text and width stay the same. A path that Pi would interpret in its own way, such as a URL, gets no link.
 
 Edit previews use only recorded result diffs; write previews show submitted content.
 `diff-spans.ts` compares words and punctuation with a longest common subsequence,
@@ -171,7 +179,10 @@ settled, successful, image-free calls folds, open or closed: the last one render
 a tally row and the others render nothing, so the tally stays in place and counts
 up as later calls settle into it. A call still running keeps its own row.
 Failed calls and calls with images keep their rows, and the tally counts distinct
-files and patterns. Rows painted without any extension event (`notify()`, host
+files and patterns. The same resolved path identifies a file in the tally and in
+the run summary. Rows rebuilt from history stay unfolded, also when a compaction
+rebuilds the chat without an extension event, and a call whose ID was used before
+keeps its own row. Rows painted without any extension event (`notify()`, host
 notices) cannot end a run. A click on the tally, or on any row of a run, expands
 that run; the host's expand key renders everything. Folding is presentation of
 the transcript itself — `notify()`, status indicators, widgets, and every other
@@ -205,9 +216,8 @@ Pi owns notices, dialogs, widgets, retry indicators, compaction indicators, and 
 
 ## Development dependencies
 
-The two Pi development packages are pinned to the installed 1.11.0 release.
-The scoped `semver` override applies only to the development SDK in this
-checkout. Pi manages its own installed dependencies.
+The two Pi development packages are pinned to the installed 1.12.0 release.
+Pi manages its own installed dependencies.
 Host packages remain wildcard peers for package loading; this does not promise
 support for older Pi releases. Keep the development pair and lockfile aligned.
 

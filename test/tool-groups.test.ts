@@ -171,14 +171,13 @@ test("onMessage does not inspect messages while no run is open", () => {
 	assert.ok(reads > 0);
 });
 
-test("empty and duplicate ids are ignored, unknown ids are normal and inert", () => {
+test("empty ids and duplicate ends are ignored, unknown ids are normal and inert", () => {
 	const runs = createToolRunRegistry();
 	assert.equal(runs.decisionFor("ghost").kind, "normal");
 	runs.expand("ghost");
 	runs.markImages("ghost");
 	runs.settle("ghost", true);
 	runs.onToolStart("", "read");
-	runs.onToolStart("a", "read");
 	runs.onToolStart("a", "read");
 	runs.onToolStart("b", "read");
 	settle(runs, [["c", "read"]]);
@@ -187,7 +186,18 @@ test("empty and duplicate ids are ignored, unknown ids are normal and inert", ()
 	runs.settle("a", true); // a replayed end must not turn a success into a failure
 	runs.closeAll();
 	assert.deepEqual(kinds(runs, ["a", "b", "c"]), ["hidden", "hidden", "summary"]);
-	assert.deepEqual(runs.decisionFor("c"), { kind: "summary", sentence: "Read 3 files", detailed: "Read 3 files" }, "the duplicate start is not counted");
+	assert.deepEqual(runs.decisionFor("c"), { kind: "summary", sentence: "Read 3 files", detailed: "Read 3 files" }, "the duplicate end is not counted");
+});
+
+test("reusing a tally id unfolds its run and closes a different open run", () => {
+	const runs = createToolRunRegistry();
+	settle(runs, [["a", "read"], ["b", "read"], ["c", "read"]]);
+	assert.equal(runs.decisionFor("c").kind, "summary");
+	runs.closeAll();
+	settle(runs, [["d", "read"], ["e", "read"], ["c", "read"], ["f", "read"], ["g", "read"]]);
+	assert.deepEqual(kinds(runs, [..."abcdefg"]), Array(7).fill("normal"));
+	settle(runs, [["h", "read"]]);
+	assert.deepEqual(kinds(runs, [..."cdefgh"]), ["normal", "normal", "normal", "hidden", "hidden", "summary"]);
 });
 
 test("reset clears every run", () => {
@@ -201,15 +211,15 @@ test("reset clears every run", () => {
 	assert.equal(runs.decisionFor("c").kind, "summary", "reset ids are free to be tracked again");
 });
 
-test("a closed short run leaves no entries behind", () => {
+test("reused ids stay unfolded even after a short run or a non-foldable call", () => {
 	const runs = createToolRunRegistry();
 	settle(runs, [["a", "read"], ["b", "read"]]);
 	runs.closeAll();
-	// Duplicate ids are ignored, so these starts can only register if the short
-	// run's entries were dropped when it closed.
 	settle(runs, [["a", "read"], ["b", "read"], ["c", "read"]]);
 	runs.closeAll();
-	assert.deepEqual(kinds(runs, ["a", "b", "c"]), ["hidden", "hidden", "summary"]);
+	assert.deepEqual(kinds(runs, ["a", "b", "c"]), ["normal", "normal", "normal"]);
+	settle(runs, [["d", "bash"], ["d", "read"], ["e", "read"], ["f", "read"]]);
+	assert.deepEqual(kinds(runs, ["d", "e", "f"]), ["normal", "normal", "normal"]);
 
 	const kept = createToolRunRegistry();
 	settle(kept, [["a", "read"], ["b", "read"], ["c", "read"]], ["c"]);
@@ -221,7 +231,6 @@ test("a closed short run leaves no entries behind", () => {
 });
 
 test("the tally counts distinct files and patterns from the calls' arguments", () => {
-	const runs = createToolRunRegistry();
 	const calls: [string, string, Record<string, unknown>][] = [
 		["p1", "read", { path: "src/big.ts", offset: 0 }],
 		["p2", "read", { path: "src/big.ts", offset: 200 }],
@@ -229,13 +238,19 @@ test("the tally counts distinct files and patterns from the calls' arguments", (
 		["p4", "grep", { pattern: "TODO", path: "src" }],
 		["p5", "find", { pattern: "TODO", path: "test" }],
 	];
-	for (const [id, name, args] of calls) {
-		runs.onToolStart(id, name, { args, cwd: "/work" });
-		runs.settle(id, false);
+	for (const [cwd, sentence, detailed] of [
+		["D:/work", "Read 1 file, searched 1 pattern", "Read big.ts · searched 1 pattern"],
+		["/work", "Read 2 files, searched 1 pattern", "Read big.ts, src\\big.ts · searched 1 pattern"],
+	] as const) {
+		const runs = createToolRunRegistry();
+		for (const [id, name, args] of calls) {
+			runs.onToolStart(id, name, { args, cwd });
+			runs.settle(id, false);
+		}
+		runs.closeAll();
+		assert.deepEqual(runs.decisionFor("p5"), { kind: "summary", sentence, detailed });
+		assert.equal(runs.decisionFor("p1").kind, "hidden", "five calls still fold as five rows");
 	}
-	runs.closeAll();
-	assert.deepEqual(runs.decisionFor("p5"), { kind: "summary", sentence: "Read 1 file, searched 1 pattern", detailed: "Read big.ts · searched 1 pattern" });
-	assert.equal(runs.decisionFor("p1").kind, "hidden", "five calls still fold as five rows");
 });
 
 test("the summary decision carries the counted sentence and the form that names the files", () => {

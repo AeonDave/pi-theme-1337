@@ -71,6 +71,49 @@ test("narrow file headings preserve the action, filename and read range after hi
 	}
 });
 
+test("file links wrap only the painted, possibly shortened path and preserve widths 1–120", () => {
+	const path = "C:\\work\\shared folder\\navigation\\表示.ts";
+	const cwd = "C:\\work";
+	const open = "\x1b]8;;file:///linked\x1b\\", close = "\x1b]8;;\x1b\\";
+	for (const name of ["read", "edit", "write", "ls"]) {
+		const args = { path, offset: 110, limit: 22 };
+		const ctx = context({ args, cwd, durationMs: 2000 });
+		const seen: string[] = [];
+		const linked = createToolView(name, () => "ctrl+o expand", { linkPath(text, raw, root) {
+			assert.equal(raw, path);
+			assert.equal(root, cwd);
+			const visible = stripAnsi(text);
+			assert.equal(text, theme.fg("toolTitle", visible));
+			assert.match(visible, /^(?:shared folder\/navigation\/表示\.ts|…[^:]*)$/);
+			seen.push(visible);
+			return open + text + close;
+		} }).renderCall!(args, theme, ctx);
+		const unlinked = call(name, args, ctx);
+		for (let width = 1; width <= 120; width++) {
+			const line = linked.render(width)[0]!;
+			const plain = unlinked.render(width)[0]!;
+			assert.equal(stripAnsi(line), stripAnsi(plain), `${name} width ${width}`);
+			assert.equal(visibleWidth(line), visibleWidth(plain));
+			assert.equal(linked.render(width)[0], line);
+			if (width === 32 || width === 120) assert.ok(line.includes(open) && line.includes(close), `${name} width ${width}`);
+		}
+		assert.equal(seen.at(-1), "shared folder/navigation/表示.ts");
+		assert.ok(seen.some(text => text.startsWith("…") && text.endsWith("/表示.ts")));
+	}
+});
+
+test("unsafe or absent paths and non-file titles never request links", () => {
+	for (const name of ["read", "edit", "write", "ls", "grep", "find", "custom"]) {
+		const renderer = createToolView(name, () => "ctrl+o expand", { linkPath() { assert.fail("unexpected link"); } });
+		const paths = [undefined, "", 42, "a\x00b", "a\nb", "a\x7fb", "a\x9bb", "a\u202eb"];
+		if (["grep", "find", "custom"].includes(name)) paths.push("real.ts");
+		for (const path of paths) {
+			const args = { path };
+			assert.deepEqual(renderer.renderCall!(args, theme, context({ args })).render(100), call(name, args).render(100));
+		}
+	}
+});
+
 test("dot states distinguish waiting, running, success, error, and historical completion", () => {
 	for (const [patch, token] of [
 		[{ isPartial: true, executionStarted: false }, "dim"],
@@ -169,6 +212,14 @@ test("expanded text retains every line, long line tail, whitespace, and every te
 	const out = createToolView("read", () => "expand").renderResult!(blocks, { expanded: true, isPartial: false }, theme, ctx);
 	assert.match(plain(out), /first[\s\S]*last/);
 	assert.doesNotMatch(out.render(80).join(""), /\x1b_G|1337;File|ignored/);
+});
+
+test("an expanded bash with a non-string command shows all argument JSON", () => {
+	for (const command of [42, null, ["echo"], { nested: true }]) {
+		const args = { command, timeout: 30 };
+		const rows = plain(call("bash", args, { expanded: true, outputPad: 0 })).split("\n");
+		assert.equal(rows.slice(1).join("\n"), JSON.stringify(args, null, 2));
+	}
 });
 
 test("expanded arguments that cannot be serialized show a fixed placeholder instead of throwing from render", () => {
@@ -834,6 +885,39 @@ function settledHeader(name: string, args: Record<string, unknown>, text: string
 	return plain(row.header());
 }
 const lines = (count: number, line: (i: number) => string) => Array.from({ length: count }, (_, i) => line(i)).join("\n");
+
+test("missing and non-string text blocks render like empty strings in previews, tails and expanded output", () => {
+	for (const block of [{ type: "text" }, { type: "text", text: 42 }, { type: "text", text: {} }]) {
+		for (const patch of [{}, { isPartial: true }, { isError: true }, { expanded: true }]) {
+			const row = hostRow("custom", {}, patch);
+			const malformed = { content: [block], details: undefined } as Result;
+			assert.equal(plain(row.settle(malformed)), plain(row.settle("")));
+		}
+	}
+});
+
+test("quiet outcomes count malformed text exactly like empty text", () => {
+	for (const name of ["grep", "find", "ls", "bash", "powershell"]) {
+		for (const block of [{ type: "text" }, { type: "text", text: 42 }]) {
+			const row = hostRow(name);
+			row.settle({ content: [block], details: undefined } as Result);
+			assert.equal(plain(row.header()), settledHeader(name, {}, ""));
+		}
+	}
+});
+
+test("PowerShell shares shell rows but keeps cd and exit code 1 literal", () => {
+	const args = { command: "cd src && Get-Item .\nGet-Date", timeout: 30 };
+	const row = hostRow("powershell", args);
+	assert.equal(plain(row.header({ isPartial: true })), " ● PS> cd src && Get-Item . … (timeout 30s)");
+	assert.equal(plain(row.settle("one\ntwo\n")), "");
+	assert.equal(plain(row.header()), " ● PS> cd src && Get-Item . … · 2 lines (ctrl+o expand)");
+	assert.equal(plain(row.header({ expanded: true, outputPad: 0 })).split("\n").slice(1).join("\n"),
+		args.command + "\n" + JSON.stringify({ timeout: 30 }, null, 2));
+	const failed = hostRow("powershell", { command: "rg x src" }, { isError: true });
+	assert.match(plain(failed.settle("(no output)\n\nCommand exited with code 1")), /Command exited with code 1/);
+	assert.doesNotMatch(plain(failed.header()), /no matches/);
+});
 
 test("a settled quiet row says what it found: counts, zero, singular, and limits as a lower bound", () => {
 	const grep = { pattern: "needle", path: "/work/src" };

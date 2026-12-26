@@ -11,7 +11,7 @@
 import { backgroundSummary, sanitizeInlineText, type BackgroundWork } from "./format.ts";
 
 /** Pi's APP_TITLE for a stock install. Not exported by the host; a renamed (`piConfig.name`) build differs. */
-export const PI_TITLE = "π";
+const PI_TITLE = "π";
 /** Characters kept from any one piece: long enough for any real name, short enough for a tab. */
 const PIECE_LIMIT = 128;
 const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: "grapheme" });

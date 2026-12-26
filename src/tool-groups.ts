@@ -29,9 +29,11 @@ export type GroupDecision =
 
 /** What a row adapter consumes. Row-local state (expanded, partial) is the adapter's business, not the registry's. */
 export interface GroupControl {
+	/** A reset can leave live rows mounted while their ids become available again. */
+	readonly generation: number;
 	decisionFor(callId: string): GroupDecision;
-	/** A click on the summary or on any member row: the run's rows return for good (one-way; Ctrl+O still expands everything). */
-	expand(callId: string): void;
+	/** A click unfolds the run for good; a replay also closes it. */
+	expand(callId: string, closeRun?: boolean): void;
 	/** The host paints a result's images outside our shell, so a call carrying one never folds. */
 	markImages(callId: string): void;
 	/**
@@ -127,23 +129,35 @@ function computeFold(run: Run): Map<RunCall, GroupDecision> {
 
 export function createToolRunRegistry(): ToolRunRegistry {
 	let openRun: Run | undefined;
-	const byCall = new Map<string, { run: Run; call: RunCall }>();
+	let generation = 0;
+	// Keep every started id until reset, even when its row cannot fold.
+	const byCall = new Map<string, { run: Run; call: RunCall } | undefined>();
 
 	const close = (): void => {
 		const run = openRun;
 		if (!run) return;
 		openRun = undefined;
-		// A run that can never fold needs no memory: keep only runs that matter.
-		if (run.calls.length < MIN_FOLD) for (const call of run.calls) byCall.delete(call.id);
+		if (run.calls.length < MIN_FOLD) for (const call of run.calls) byCall.set(call.id, undefined);
+	};
+
+	const expand = (callId: string, closeRun = false): void => {
+		const entry = byCall.get(callId);
+		if (!entry) return;
+		entry.run.expanded = true;
+		entry.run.fold = undefined;
+		if (closeRun && entry.run === openRun) close();
 	};
 
 	return {
+		get generation() { return generation; },
+		expand,
 		onToolStart(callId, toolName, { args, cwd, rendersHere = true } = {}) {
-			if (!callId || byCall.has(callId)) return;
-			// bash (side effects), edit, write, delegate, custom tools and rows another
-			// renderer owns all break the run and stay untracked themselves.
-			if (!rendersHere || !isFoldableTool(toolName)) {
+			if (!callId) return;
+			const reused = byCall.has(callId);
+			if (reused || !rendersHere || !isFoldableTool(toolName)) {
+				if (reused) expand(callId);
 				close();
+				byCall.set(callId, undefined);
 				return;
 			}
 			openRun ??= { calls: [], expanded: false };
@@ -166,14 +180,9 @@ export function createToolRunRegistry(): ToolRunRegistry {
 		},
 		closeAll: close,
 		reset() {
+			generation++;
 			openRun = undefined;
 			byCall.clear();
-		},
-		expand(callId) {
-			const entry = byCall.get(callId);
-			if (!entry || entry.run.expanded) return;
-			entry.run.expanded = true;
-			entry.run.fold = undefined;
 		},
 		markImages(callId) {
 			const entry = byCall.get(callId);

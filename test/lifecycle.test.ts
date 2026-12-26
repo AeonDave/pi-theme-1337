@@ -69,7 +69,7 @@ test("shutdown restores terminal tint and all chrome after a real apply", async 
 		cwd: "D:\\work",
 		model: undefined,
 		modelRegistry: { isUsingOAuth: () => false },
-		sessionManager: { getSessionName: () => undefined, getEntries: () => [] },
+		sessionManager: { getSessionName: () => undefined, getEntries: () => [], getLeafId: () => null, buildContextEntries: () => [] },
 		getContextUsage: () => undefined,
 		isIdle: () => true,
 	} as unknown as ExtensionContext;
@@ -177,7 +177,7 @@ test("reload keeps a Pi-selected palette ahead of the config-file fallback", asy
 		cwd: "D:\\work",
 		model: undefined,
 		modelRegistry: { isUsingOAuth: () => false },
-		sessionManager: { getSessionName: () => undefined, getEntries: () => [] },
+		sessionManager: { getSessionName: () => undefined, getEntries: () => [], getLeafId: () => null, buildContextEntries: () => [] },
 		getContextUsage: () => undefined,
 		isIdle: () => true,
 	} as unknown as ExtensionContext;
@@ -226,7 +226,9 @@ async function runLightSession(themeEnv: string | undefined, body: (h: {
 	theme: { name: string; appearance: "light" | "dark" };
 	setThemeCalls: string[];
 	calls: string[];
-}) => Promise<void>): Promise<void> {
+	/** The `/settings` choice of a light/dark pair. */
+	choosePair(next: string): void;
+}) => Promise<void>, pair?: string): Promise<void> {
 	const stateDir = mkdtempSync(join(tmpdir(), "pi-1337-light-"));
 	const handlers = new Map<string, Handler>();
 	const commands = new Map<string, { handler: (args: string, ctx: ExtensionContext) => unknown }>();
@@ -241,6 +243,7 @@ async function runLightSession(themeEnv: string | undefined, body: (h: {
 		registerToolRenderer() {},
 		registerEntryRenderer() {},
 		appendEntry() {},
+		getSettings: () => ({ theme: pair }),
 	} as unknown as ExtensionAPI;
 	const theme = {
 		name: "light",
@@ -283,7 +286,7 @@ async function runLightSession(themeEnv: string | undefined, body: (h: {
 		cwd: "D:\\work",
 		model: undefined,
 		modelRegistry: { isUsingOAuth: () => false },
-		sessionManager: { getSessionName: () => undefined, getEntries: () => [] },
+		sessionManager: { getSessionName: () => undefined, getEntries: () => [], getLeafId: () => null, buildContextEntries: () => [] },
 		getContextUsage: () => undefined,
 		isIdle: () => true,
 	} as unknown as ExtensionContext;
@@ -308,6 +311,7 @@ async function runLightSession(themeEnv: string | undefined, body: (h: {
 			theme,
 			setThemeCalls,
 			calls,
+			choosePair(next) { pair = next; },
 		});
 	} finally {
 		await handlers.get("session_shutdown")?.({ type: "session_shutdown" }, ctx);
@@ -333,6 +337,29 @@ test("a light session keeps its theme and still gets the framed chrome", async (
 		assert.equal(calls.filter((c) => c === "editor:on").length, 2, "re-enable reinstalls the editor");
 		assert.equal(theme.name, "light");
 		assert.deepEqual(setThemeCalls, [], "toggling off and on changes no theme");
+	});
+});
+
+test("a light/dark pair is the user's choice: activation and toggling never replace it", async () => {
+	await runLightSession(undefined, async ({ start, toggle, theme, setThemeCalls }) => {
+		theme.name = "dark"; // the half Pi picked for a dark terminal
+		theme.appearance = "dark";
+		await start();
+		await toggle(); // off
+		await toggle(); // on
+		assert.deepEqual(setThemeCalls, [], "setTheme would save one name over the pair");
+	}, "light/dark");
+});
+
+test("a pair chosen while a palette was applied survives toggle-off, though its active half is that palette", async () => {
+	await runLightSession(undefined, async ({ start, toggle, theme, setThemeCalls, choosePair }) => {
+		theme.name = "dark";
+		theme.appearance = "dark";
+		await start();
+		assert.deepEqual(setThemeCalls, ["1337"]);
+		choosePair("light/1337");
+		await toggle(); // off
+		assert.deepEqual(setThemeCalls, ["1337"], "restoring dark would save it over the pair");
 	});
 });
 
@@ -366,7 +393,9 @@ async function runEditorSlot(body: (h: {
 	/** Every setEditorComponent call since the last `install`, as "set" / "unset". */
 	ourCalls(): string[];
 	calls: string[];
-}) => Promise<void>, options: { getter?: boolean } = {}): Promise<void> {
+	/** The editor the host built last. */
+	editor(): { handleInput(data: string): void; getText(): string };
+}) => Promise<void>, options: { getter?: boolean; contextEntries?: unknown[] } = {}): Promise<void> {
 	const stateDir = mkdtempSync(join(tmpdir(), "pi-1337-slot-"));
 	const handlers = new Map<string, Handler>();
 	const commands = new Map<string, { handler: (args: string, ctx: ExtensionContext) => unknown }>();
@@ -390,12 +419,13 @@ async function runEditorSlot(body: (h: {
 		text: identity, selectedText: identity, description: identity, selectedDescription: identity, scrollIndicator: identity,
 	} };
 	let slot: SlotFactory | undefined;
+	let editor: unknown;
 	let ourCalls: string[] = [];
 	const calls: string[] = [];
 	const setEditorComponent = (factory: SlotFactory | undefined) => {
 		ourCalls.push(factory ? "set" : "unset");
 		slot = factory;
-		factory?.(tui, editorTheme, { matches: () => false });
+		editor = factory?.(tui, editorTheme, { matches: () => false });
 	};
 	const ui = {
 		theme,
@@ -420,7 +450,7 @@ async function runEditorSlot(body: (h: {
 		cwd: "D:\\work",
 		model: undefined,
 		modelRegistry: { isUsingOAuth: () => false },
-		sessionManager: { getSessionName: () => undefined, getEntries: () => [] },
+		sessionManager: { getSessionName: () => undefined, getEntries: () => [], getLeafId: () => null, buildContextEntries: () => options.contextEntries ?? [] },
 		getContextUsage: () => undefined,
 		isIdle: () => true,
 	} as unknown as ExtensionContext;
@@ -451,6 +481,7 @@ async function runEditorSlot(body: (h: {
 				ourCalls = [];
 			},
 			slot: () => slot,
+			editor: () => editor as { handleInput(data: string): void; getText(): string },
 			ourCalls: () => ourCalls,
 			calls,
 		});
@@ -473,6 +504,37 @@ function foreignEditor(failFrom = Infinity) {
 	}, { built: 0 });
 	return factory;
 }
+
+test("Up recalls the session's prompts after a resume, a reload and a toggle", async () => {
+	const user = (content: unknown) => ({ type: "message", message: { role: "user", content } });
+	const contextEntries = [
+		{ type: "compaction", summary: "earlier" },
+		user("first prompt"),
+		{ type: "message", message: { role: "assistant", content: [{ type: "text", text: "an answer" }] } },
+		user([{ type: "text", text: "second " }, { type: "image", data: "" }, { type: "text", text: "prompt" }]),
+		user([{ type: "image", data: "" }]),
+		// Pi reads session files without validation: old or edited ones hold these.
+		user(null),
+		user(undefined),
+		user([null, { type: "text" }]),
+		{ type: "message" },
+	];
+	await runEditorSlot(async ({ start, toggle, editor }) => {
+		const recalled = () => {
+			editor().handleInput("\x1b[A");
+			const last = editor().getText();
+			editor().handleInput("\x1b[A"); // to the start of the line
+			editor().handleInput("\x1b[A");
+			return [last, editor().getText()];
+		};
+		// Pi fills the history of the editor that is mounted BEFORE extensions start.
+		await start();
+		assert.deepEqual(recalled(), ["second prompt", "first prompt"]);
+		await toggle(); // off
+		await toggle(); // on: a fresh framed editor
+		assert.deepEqual(recalled(), ["second prompt", "first prompt"]);
+	}, { contextEntries });
+});
 
 test("toggle-off restores the editor another extension installed before us, and a re-enable repeats it", async () => {
 	await runEditorSlot(async ({ start, toggle, install, slot, ourCalls, calls }) => {

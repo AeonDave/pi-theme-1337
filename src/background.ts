@@ -44,8 +44,8 @@ export function osc11Set(hex: string): string {
 	return `${OSC}11;${hex}${BEL}`;
 }
 
-/** Settings that read as "do not tint" from either the env var or the theme. */
-const BG_FALSY = new Set(["", "0", "off", "false", "no"]);
+/** Settings that ask for the theme's own page color. Anything else that is not a color tints nothing. */
+const BG_THEME = new Set(["on", "auto", "theme", "1", "true", "yes"]);
 
 export interface BackgroundResolution {
 	/** Whether to tint the terminal at all. */
@@ -60,15 +60,15 @@ export interface BackgroundResolution {
  * own `pi1337.background` (these are themes *for* pi-1337, so they may opt in).
  * A defined `env` — even `off`/empty — overrides the theme entirely; otherwise the
  * theme's setting stands. `on`/`auto`/`theme`/`1` enable the derived `void`; a
- * `#rrggbb`/`#rgb` value enables that exact color; falsy values disable.
+ * `#rrggbb`/`#rgb` value enables that exact color; anything else, a typo
+ * included, disables.
  */
 export function resolveBackground(env: string | undefined, theme: string | undefined): BackgroundResolution {
 	const raw = env !== undefined ? env : theme;
 	if (raw === undefined) return { enabled: false };
 	const s = raw.trim().toLowerCase();
-	if (BG_FALSY.has(s)) return { enabled: false };
 	const hex = normalizeHex(s);
-	return hex ? { enabled: true, hex } : { enabled: true };
+	return hex ? { enabled: true, hex } : { enabled: BG_THEME.has(s) };
 }
 
 /**

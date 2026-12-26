@@ -87,6 +87,33 @@ const MALFORMED_NUMBERS: readonly string[] = [
 
 const NOT_STRINGS: readonly unknown[] = [0.5, 50, 300, 0, null, undefined, true, ["0.5"], { toString: () => "0.5" }, new String("0.5"), 5n, Symbol("0.5")];
 
+test("Radius: the credits behind the latest answer, for the model it came from", () => {
+	const radius = (pool: unknown, status = 200, model = "m1") => ({ status, headers: { "x-radius-credit-pool": pool }, api: "pi-messages", provider: "radius", model });
+	const credits = (state: QuotaState, model = "m1") => quotaView(state, { provider: "radius", api: "pi-messages", model }, NOW)?.credits;
+	const plan = nextQuota(undefined, radius("plan"), NOW);
+	assert.equal(credits(plan), "sub");
+	assert.equal(quotaReport(quotaView(plan, { provider: "radius", api: "pi-messages", model: "m1" }, NOW), false), "Paid with Radius membership credits.");
+	const payg = nextQuota(plan, radius("payg"), NOW);
+	assert.equal(credits(payg), "payg");
+	assert.equal(quotaReport(quotaView(payg, { provider: "radius", api: "pi-messages", model: "m1" }, NOW), false), "Paid with Radius pay-as-you-go credits.");
+	assert.equal(credits(payg, "m2"), undefined, "another model may be paid differently");
+	assert.equal(quotaView(payg, { provider: "radius", api: ANTHROPIC, model: "m1" }, NOW), undefined);
+	assert.equal(credits(nextQuota(payg, radius("plan", 429), NOW)), "payg", "a failed response paid for nothing");
+	assert.equal(credits(nextQuota(payg, radius("plan", 200, "m2"), NOW)), undefined, "only the latest answer counts");
+	const elsewhere = { status: 200, headers: {}, api: "openai-completions", provider: "zai", model: "glm" };
+	assert.equal(credits(nextQuota(payg, elsewhere, NOW)), undefined, "another provider's answer is the latest too, as in Pi's footer");
+	assert.equal(credits(nextQuota(payg, { ...elsewhere, status: 500 }, NOW)), "payg");
+	// Pi drops its own label at the first answer without the header, and shows nothing it does not know.
+	for (const junk of [undefined, "", "PLAN", "plan ", "constructor", "\x1b[31mpayg", 1, null, ["plan"]]) assert.equal(credits(nextQuota(payg, radius(junk), NOW)), undefined, String(junk));
+	assert.equal(credits(nextQuota(undefined, { ...radius("plan"), api: ANTHROPIC }, NOW)), undefined, "no other api speaks for Radius");
+	assert.equal(credits(nextQuota(undefined, { ...radius("plan"), model: undefined }, NOW)), undefined);
+	// The usage-limit mark is separate news: it takes the slot, and outlives a missing header.
+	const limited = nextQuotaMessage(payg, limitMessage({ provider: "radius" }), undefined, NOW);
+	assert.equal(quotaView(limited, { provider: "radius", api: "pi-messages", model: "m1" }, NOW)?.limit, "limit");
+	assert.equal(credits(nextQuotaMessage(limited, assistant({ provider: "radius" }), undefined, NOW)), "payg");
+	assert.equal(quotaView(nextQuota(limited, radius(undefined), NOW), { provider: "radius", api: "pi-messages", model: "m1" }, NOW)?.limit, "limit");
+});
+
 test("the observed Anthropic response reads as one weekly window at 81%", () => {
 	const snapshot = parseQuotaHeaders(OBSERVED, ANTHROPIC, NOW);
 	assert.deepEqual(snapshot, { family: "anthropic", windows: [window(10080, "wk", 81, 1795316400 * 1000)] });

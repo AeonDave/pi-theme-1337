@@ -22,9 +22,6 @@
     "syn2": "#7bd4f5",
     "syn3": "#9de4ff",
     "syn4": "#5fe0d5",
-    "syn5": "#72c9eb",
-    "syn6": "#aff5ff",
-    "syn7": "#4ba8d5",
     "think1": "#9de4ff",
     "think2": "#a6eaff",
     "think3": "#aff5ff",
@@ -87,7 +84,7 @@
     "thinkingMedium": "think4",
     "thinkingHigh": "think5",
     "thinkingXhigh": "think6",
-    "thinkingMax": "accent",
+    "thinkingMax": "warning",
     "bashMode": "warning"
   },
   "export": {

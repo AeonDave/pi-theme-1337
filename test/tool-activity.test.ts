@@ -27,6 +27,13 @@ test("a call without a target reads as the bare verb", () => {
 	assert.equal(describeToolActivity("find", { pattern: "" }), "Finding…");
 });
 
+test("PowerShell names the command without interpreting a leading cd", () => {
+	assert.equal(describeToolActivity("powershell", { command: "Get-Item file\nGet-Date" }), "Running Get-Item file…");
+	const args = { command: "Get-Item .\nGet-Date" };
+	assert.equal(describeToolActivity("powershell", args), describeToolActivity("bash", args), "same terminal-dot policy");
+	assert.equal(describeToolActivity("powershell", { command: "# test\ncd src && Get-Date" }), "Running cd src && Get-Date…");
+});
+
 test("bash names the first meaningful line, past comments and a leading cd", () => {
 	assert.equal(describeToolActivity("bash", { command: "cd /repo && npm test" }), "Running npm test…");
 	assert.equal(describeToolActivity("bash", { command: "cd \"C:\\my repo\"; npm run build" }), "Running npm run build…");

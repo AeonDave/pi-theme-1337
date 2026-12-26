@@ -7,7 +7,7 @@ import { loadThemeFromPath, type ThemeBg, type ThemeColor } from "../node_module
 
 interface Theme {
 	name: string;
-	export: { pageBg: string };
+	export: { pageBg: string; cardBg: string; infoBg: string };
 	vars?: Record<string, string | number>;
 	colors: Record<string, string | number>;
 }
@@ -378,6 +378,76 @@ test("truecolor preserves syntax variety, thinking brightness and semantic separ
 			assert.ok(delta >= 8, `${file}: ${left}/${right} separation is only ${delta.toFixed(1)} OKLab ΔE (<8)`);
 		}
 	}
+});
+
+// Every failure is listed, so one run names all the palettes that need work.
+function assertPairsApart(pairs: readonly (readonly [ThemeColor, ThemeColor])[]): void {
+	const failures: string[] = [];
+	for (const [file, theme] of themes) {
+		const indexed = loadThemeFromPath(join(themesDir, file), "256color");
+		for (const [a, b] of pairs) {
+			const delta = deltaE(resolveColor(theme, a), resolveColor(theme, b)) * 100;
+			if (delta < 8) failures.push(`${file}: ${a}/${b} separation is only ${delta.toFixed(1)} OKLab ΔE (<8)`);
+			if (indexedHex(indexed.getFgAnsi(a)) === indexedHex(indexed.getFgAnsi(b))) failures.push(`${file}: ${a}/${b} share one color in 256-color mode`);
+		}
+	}
+	assert.deepEqual(failures, []);
+}
+
+test("the max thinking level stands apart from every other level", () => {
+	assertPairsApart((["thinkingOff", "thinkingMinimal", "thinkingLow", "thinkingMedium", "thinkingHigh", "thinkingXhigh"] as const).map((level) => ["thinkingMax", level] as const));
+});
+
+test("strings stand apart from variables, keywords and functions", () => {
+	assertPairsApart((["syntaxVariable", "syntaxKeyword", "syntaxFunction"] as const).map((role) => ["syntaxString", role] as const));
+});
+
+test("success stands apart from body text and added lines from unchanged ones", () => {
+	assertPairsApart([["success", "text"], ["toolDiffAdded", "toolDiffContext"]]);
+});
+
+// Pi's own tool box shows the outcome by its background alone when the redesign
+// is off. The surfaces are near black, so they get their own minimum. Truecolor
+// only: the 256-color cube has no step between black and a channel value of 95.
+test("success and error tool backgrounds are distinguishable", () => {
+	const failures: string[] = [];
+	for (const [file, theme] of themes) {
+		const delta = deltaE(resolveColor(theme, "toolSuccessBg"), resolveColor(theme, "toolErrorBg")) * 100;
+		if (delta < 3.5) failures.push(`${file}: toolSuccessBg/toolErrorBg separation is only ${delta.toFixed(1)} OKLab ΔE (<3.5)`);
+	}
+	assert.deepEqual(failures, []);
+});
+
+test("the selection background lifts off the page", () => {
+	const failures: string[] = [];
+	for (const [file, theme] of themes) {
+		const ratio = contrastRatio(resolveColor(theme, "selectedBg"), resolveColor(theme, "void"));
+		if (ratio < 1.2) failures.push(`${file}: selectedBg on the page is only ${ratio.toFixed(2)}:1 (<1.2)`);
+	}
+	assert.deepEqual(failures, []);
+});
+
+test("HTML export colors are surfaces of their own palette", () => {
+	const failures: string[] = [];
+	for (const [file, theme] of themes) {
+		const surfaces = ["void", ...Object.keys(theme.colors).filter((role) => role.endsWith("Bg"))].map((role) => resolveColor(theme, role));
+		for (const [key, value] of Object.entries(theme.export)) {
+			if (!surfaces.includes(value)) failures.push(`${file}: export ${key} ${value} matches no surface`);
+		}
+	}
+	assert.deepEqual(failures, []);
+});
+
+test("every palette variable is used", () => {
+	const failures: string[] = [];
+	for (const [file, theme] of themes) {
+		const used = new Set<string | number>([...Object.values(theme.colors), ...Object.values(theme.vars ?? {})]);
+		// No role names the page color; the HTML export and the terminal tint use it.
+		assert.equal(resolveColor(theme, "void"), theme.export.pageBg, `${file}: void is the page color`);
+		const unused = Object.keys(theme.vars ?? {}).filter((name) => name !== "void" && !used.has(name));
+		if (unused.length > 0) failures.push(`${file}: ${unused.join(", ")}`);
+	}
+	assert.deepEqual(failures, []);
 });
 
 function deltaE(a: string, b: string): number {

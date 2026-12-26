@@ -23,6 +23,8 @@ async function fixture(t: TestContext, mode = "tui", extra = {}) {
 	let toggle!: () => unknown;
 	let copy!: () => Promise<void>;
 	const clipboard: string[] = [];
+	let clipboardBroken = false;
+	const notices: [string, string | undefined][] = [];
 	let header: Mounted | undefined;
 	let footer: Mounted | undefined;
 	let editor: Mounted | undefined;
@@ -37,7 +39,7 @@ async function fixture(t: TestContext, mode = "tui", extra = {}) {
 	const editorTheme = { borderColor: identity, selectList: { text: identity, selectedText: identity, description: identity, selectedDescription: identity, scrollIndicator: identity } };
 	const footerData = { getExtensionStatuses: () => new Map(), getGitBranch: () => "main", onBranchChange(callback: () => void) { branchChange = callback; return () => { branchChange = () => {}; }; } };
 	const ui = {
-		theme, setTheme: () => ({ success: true }), setWorkingVisible() {}, setHiddenThinkingLabel() {}, setWidget() {}, notify() {},
+		theme, setTheme: () => ({ success: true }), setWorkingVisible() {}, setHiddenThinkingLabel() {}, setWidget() {}, notify(message: string, level?: string) { notices.push([message, level]); },
 		setHeader(create?: (...args: unknown[]) => Mounted) { header?.dispose?.(); header = create?.(tui, theme); },
 		setFooter(create?: (...args: unknown[]) => Mounted) { footer = create?.(tui, theme, footerData); },
 		setEditorComponent(create?: (...args: unknown[]) => Mounted) { factory = create; editor = create?.(tui, editorTheme, { matches: () => false }); },
@@ -46,7 +48,7 @@ async function fixture(t: TestContext, mode = "tui", extra = {}) {
 	};
 	const ctx = { hasUI: mode === "tui" || mode === "rpc", mode, cwd: dir, ui,
 		model: { provider: "test", id: "model", reasoning: false }, isIdle: () => true,
-		sessionManager: { getSessionName: () => undefined, getEntries: () => [] },
+		sessionManager: { getSessionName: () => undefined, getEntries: () => [], getLeafId: () => null, buildContextEntries: () => [] },
 		getContextUsage: () => undefined,
 	} as unknown as ExtensionContext;
 	t.after(async () => {
@@ -63,7 +65,10 @@ async function fixture(t: TestContext, mode = "tui", extra = {}) {
 		},
 		registerToolRenderer() {}, registerEntryRenderer() {}, appendEntry() {},
 		exec: (...args: Parameters<ExtensionAPI["exec"]>) => { probes++; return execute(...args); },
-	} as unknown as ExtensionAPI, async text => { clipboard.push(text); });
+	} as unknown as ExtensionAPI, async text => {
+		if (clipboardBroken) throw new Error("no clipboard");
+		clipboard.push(text);
+	});
 	await handlers.get("session_start")?.({}, ctx);
 	await flush();
 	return {
@@ -71,7 +76,7 @@ async function fixture(t: TestContext, mode = "tui", extra = {}) {
 		header: () => header?.render(140).join("\n"),
 		paint: () => { footer?.render(140); return editor?.render(140).join("\n"); },
 		text: (value: string) => editor?.setText?.(value),
-		copy, clipboard, editor: () => editor,
+		copy, clipboard, breakClipboard() { clipboardBroken = true; }, notices, editor: () => editor,
 		replaceEditor: (text: string) => ui.setEditorComponent(() => ({ getText: () => text, render: () => [], invalidate() {} })),
 		toggle, branch: () => branchChange(),
 		emit: async (name: string, event = {}) => { await handlers.get(name)?.(event, ctx); await flush(); },
@@ -93,6 +98,15 @@ test("Alt+C copies exactly the unsent input, independent of wrapping, centering 
 		assert.equal(editor.getText!(), draft, "copy must not edit or submit the draft");
 	}
 	assert.deepEqual(f.clipboard, [draft, draft]);
+});
+
+test("Alt+C says when the clipboard refuses the draft", async t => {
+	const f = await fixture(t);
+	f.text("draft");
+	f.breakClipboard();
+	await f.copy();
+	assert.deepEqual(f.notices.at(-1), ["pi-theme-1337: could not copy the input", "warning"]);
+	assert.equal(f.editor()!.getText!(), "draft");
 });
 
 test("Alt+C expands a real bracketed paste and follows the current editor until disabled", async t => {

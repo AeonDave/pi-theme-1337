@@ -138,7 +138,7 @@ function setup(cwd: string, options: Options) {
 	const ctx = {
 		hasUI: true, mode: "tui", cwd, isIdle: () => true, getContextUsage: () => undefined,
 		model: options.effects ? { id: "test", provider: "test", reasoning: true } : undefined, thinkingLevel: "low",
-		sessionManager: { getSessionName: () => undefined, getEntries: () => [] },
+		sessionManager: { getLeafId: () => null, getSessionName: () => undefined, getEntries: () => [], buildContextEntries: () => [] },
 		ui: {
 			theme: options.effects ? loadThemeFromPath(join(import.meta.dirname, "../themes/1337-doom.json"), "truecolor") : theme,
 			notify() {}, setWorkingVisible() {}, setHiddenThinkingLabel() {},
@@ -362,6 +362,31 @@ test("1337 mouse copy uses the resized card's current row geometry", async () =>
 		await fixture.drag(from, to, wrap);
 	});
 });
+
+test("prose copy restores non-ASCII whitespace trimmed at a ten-column wrap", () => withTheme(async fixture => {
+	await fixture.activate();
+	fixture.resize(12);
+	for (const gap of ["\u00a0", "\u2003", " \u00a0 "]) {
+		const text = `123456789${gap}abcdefghij`;
+		const lines = fixture.replace(text);
+		const start = point(lines, "123456789"), end = point(lines, "abcdefghij", "end");
+		assert.ok(end.y > start.y);
+		await fixture.drag(start, end, text);
+	}
+}));
+
+// Pi breaks words only at a space, so the other whitespace can also open a row.
+for (const [head, gap] of [["1234567890", "\u00a0"], ["123456789", " \u00a0"], ["123456789", "\u00a0\u00a0"]] as const) {
+	test(`prose copy keeps whitespace that opens a wrapped row: ${JSON.stringify(gap)} after ${head.length} columns`, () => withTheme(async fixture => {
+		await fixture.activate();
+		fixture.resize(12);
+		const text = `${head}${gap}abcdefghi`;
+		const lines = fixture.replace(text);
+		const start = point(lines, head), end = point(lines, "abcdefghi", "end");
+		assert.ok(end.y > start.y);
+		await fixture.drag(start, end, text);
+	}));
+}
 
 test("wrapped formatted prose preserves source breaks, not display margins or wrap breaks", async () => {
 	await withTheme(async fixture => {

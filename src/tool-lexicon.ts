@@ -10,6 +10,7 @@
  * model-controlled — a plain-object lookup would resolve "constructor".
  */
 
+import { posix, win32 } from "node:path";
 import { recordOf, sanitizeInlineText, textOf } from "./format.ts";
 
 /** One clause of a folded-run tally: "read 3 files". */
@@ -50,6 +51,7 @@ const SEARCHED: ToolTally = { verb: "searched", one: "pattern", many: "patterns"
 
 const WORDS: ReadonlyMap<string, ToolWords> = new Map<string, ToolWords>([
 	["bash", { title: "$", doing: "Running", quiet: true }],
+	["powershell", { title: "PS>", doing: "Running", quiet: true }],
 	["read", { title: "Read", doing: "Reading", quiet: true, tally: { verb: "read", one: "file", many: "files", subject: "path" } }],
 	["grep", { title: "Search", doing: "Searching", quiet: true, tally: SEARCHED }],
 	["find", { title: "Find", doing: "Finding", quiet: true, tally: SEARCHED }],
@@ -68,6 +70,10 @@ export function isPolishedTool(name: string): boolean {
 	return WORDS.has(name);
 }
 
+export function isShellTool(name: string): boolean {
+	return name === "bash" || name === "powershell";
+}
+
 /** Exploration tools whose settled rows may fold into one tally row. */
 export function isFoldableTool(name: string): boolean {
 	return WORDS.get(name)?.tally !== undefined;
@@ -76,28 +82,21 @@ export function isFoldableTool(name: string): boolean {
 /** Longest subject kept per call; the registry holds one for every folded row of a session. */
 const SUBJECT_LIMIT = 512;
 
-/**
- * A path as a comparison key: the spellings Pi's file tools treat as one target
- * — `a.ts`, `./a.ts`, `src/../a.ts`, the absolute path under `cwd`, either
- * slash — give one key. A leading `@` is part of the name, as it is for Pi.
- * Drive-letter paths compare case-insensitively, as their filesystem does.
- * (`~` is left alone: expanding it needs the environment.)
- */
-function pathKey(path: string, cwd: string): string {
-	const key = pathSegments(path, cwd).join("/");
-	return /^[a-z]:/i.test(key) ? key.toLowerCase() : key;
+/** Only a Windows cwd makes backslashes separators and names case-insensitive. */
+export const isWindowsPath = (cwd: string): boolean => /^(?:[a-z]:[\\/]|\\\\|\/\/)/i.test(cwd);
+
+/** Resolve lexically, without expanding `~`. Never keep a cut prefix. */
+function resolvedPath(path: string, cwd: string): string {
+	if (!path || path.length > SUBJECT_LIMIT || cwd.length > SUBJECT_LIMIT) return "";
+	if (!isWindowsPath(cwd)) return cwd ? posix.resolve(cwd, path) : posix.normalize(path);
+	// Pi reads the drive paths of Git Bash, Cygwin and WSL as Windows ones.
+	return win32.resolve(cwd, path.replace(/^\/(?:mnt\/|cygdrive\/)?([a-z])(?=\/[^\\]*$|$)/i, "$1:/"));
 }
 
-/** The resolved segments of `path` under `cwd`, spelled as given (no case folding). */
-function pathSegments(path: string, cwd: string): string[] {
-	const unified = path.replaceAll("\\", "/");
-	const absolute = unified.startsWith("/") || /^[a-z]:\//i.test(unified);
-	const segments: string[] = [];
-	for (const segment of `${absolute ? "" : `${cwd.replaceAll("\\", "/")}/`}${unified}`.split("/")) {
-		if (segment === "..") segments.pop();
-		else if (segment && segment !== ".") segments.push(segment);
-	}
-	return segments;
+/** The comparison key uses the raw spelling, never its sanitized display label. */
+export function pathKey(path: string, cwd: string): string {
+	const resolved = resolvedPath(path, cwd);
+	return isWindowsPath(cwd) ? resolved.replaceAll("\\", "/").toLowerCase() : resolved;
 }
 
 /** Longest name kept per call: a basename longer than any row is shown only as a count anyway. */
@@ -111,10 +110,12 @@ const NAME_LIMIT = 128;
 export function tallyName(name: string, args: unknown, cwd = ""): string {
 	const tally = WORDS.get(name)?.tally;
 	if (tally?.subject !== "path") return "";
-	const value = textOf(recordOf(args).path).slice(0, SUBJECT_LIMIT);
+	const value = textOf(recordOf(args).path);
 	if (!value && !tally.cwdWhenAbsent) return "";
 	// Sanitized here too, so a name of nothing but controls is no name rather than a gap in the list.
-	const base = pathSegments(value || ".", cwd).at(-1) ?? "";
+	const resolved = resolvedPath(value || ".", cwd);
+	if (!resolved || resolved === ".") return "";
+	const base = (isWindowsPath(cwd) ? win32 : posix).basename(resolved);
 	// A name that would be cut, or that contains the list's own separators, cannot
 	// be listed truthfully: no name, and the clause falls back to its count.
 	if (base.length > NAME_LIMIT) return "";
@@ -130,10 +131,10 @@ export function tallyName(name: string, args: unknown, cwd = ""): string {
 export function tallySubject(name: string, args: unknown, cwd = ""): string {
 	const tally = WORDS.get(name)?.tally;
 	if (!tally) return "";
-	const value = textOf(recordOf(args)[tally.subject]).slice(0, SUBJECT_LIMIT);
-	if (tally.subject !== "path") return value;
+	const value = textOf(recordOf(args)[tally.subject]);
+	if (tally.subject !== "path") return value.slice(0, SUBJECT_LIMIT);
 	if (!value && !tally.cwdWhenAbsent) return "";
-	return pathKey(value || ".", cwd) || ".";
+	return pathKey(value || ".", cwd);
 }
 
 /**

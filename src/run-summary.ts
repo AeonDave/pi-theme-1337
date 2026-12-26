@@ -19,7 +19,8 @@ import {
 	type BackgroundWork,
 } from "./format.ts";
 import { foundNothing } from "./shell-command.ts";
-import { countLines, isWindowsPath, pathLabel, view, type ViewRow } from "./tool-view.ts";
+import { isShellTool, pathKey } from "./tool-lexicon.ts";
+import { countLines, pathLabel, view, type ViewRow } from "./tool-view.ts";
 
 export const RUN_SUMMARY_TYPE = "pi1337-run-summary";
 export const RUN_SUMMARY_VERSION = 1;
@@ -102,8 +103,6 @@ export interface RunSummaryData {
 	outputTokens?: number;
 }
 
-const SHELL_TOOLS = new Set(["bash", "powershell"]);
-
 /** Exact +/− from a unified patch: only lines inside hunks count, so the `---`/`+++` headers never do. */
 export function patchLineCounts(patch: unknown): { added: number; removed: number } {
 	const text = textOf(patch);
@@ -121,12 +120,6 @@ export function patchLineCounts(patch: unknown): { added: number; removed: numbe
 		start = end + 1;
 	}
 	return { added, removed };
-}
-
-/** Same-file detection: tool rows print `src/a.ts` for both `./src/a.ts` and `/work/src/a.ts`. */
-function fileKey(label: string, cwd: string): string {
-	const key = label.replace(/^(?:\.\/)+/, "");
-	return isWindowsPath(cwd) ? key.toLowerCase() : key;
 }
 
 interface PendingCall {
@@ -194,7 +187,7 @@ export function createRunCollector(): RunCollector {
 	let toolsFailed = 0;
 	let untracked = 0; // distinct-path overflow past MAX_TRACKED_FILES
 	const pending = new Map<string, PendingCall>();
-	const files = new Map<string, TrackedFile>(); // insertion order = first-touched order
+	const files = new Map<string | PendingCall, TrackedFile>(); // insertion order = first-touched order
 
 	const reset = (): void => {
 		startedAt = undefined;
@@ -209,12 +202,14 @@ export function createRunCollector(): RunCollector {
 	};
 
 	const touch = (call: PendingCall, nested: boolean): TrackedFile | undefined => {
-		if (!call.key || !call.path) return undefined;
-		let file = files.get(call.key);
+		if (call.key === undefined) return undefined;
+		// An overlong path has no comparable key: count the call, never list a prefix.
+		const key = call.key || call;
+		let file = files.get(key);
 		if (!file) {
 			if (files.size >= MAX_TRACKED_FILES) { untracked++; return undefined; }
-			file = { path: call.path, kind: "edit", added: 0, removed: 0, lines: 0, script: true, editAdded: 0, editRemoved: 0 };
-			files.set(call.key, file);
+			file = { path: call.path ?? "", kind: "edit", added: 0, removed: 0, lines: 0, script: true, editAdded: 0, editRemoved: 0 };
+			files.set(key, file);
 		}
 		if (!nested) file.script = false;
 		return file;
@@ -238,10 +233,10 @@ export function createRunCollector(): RunCollector {
 			if (toolName === "bash") call.command = textOf(recordOf(args).command);
 			if (toolName === "edit" || toolName === "write") {
 				const record = recordOf(args);
-				const path = pathLabel(record.path, cwd).slice(0, MAX_PATH_CHARS);
-				if (path && path !== ".") {
-					call.path = path;
-					call.key = fileKey(path, cwd);
+				const path = textOf(record.path);
+				if (path) {
+					call.key = pathKey(path, cwd);
+					if (call.key) call.path = pathLabel(path, cwd);
 				}
 				// Counted now, so a megabyte of content is never retained until the end event.
 				if (toolName === "write") call.lines = countLines(textOf(record.content));
@@ -259,7 +254,7 @@ export function createRunCollector(): RunCollector {
 			if (toolName === "bash" && foundNothing(call.command, result)) isError = false;
 			tools++;
 			if (isError) toolsFailed++;
-			if (SHELL_TOOLS.has(toolName)) {
+			if (isShellTool(toolName)) {
 				commands++;
 				if (isError) commandsFailed++;
 			}
@@ -337,7 +332,7 @@ export function createRunCollector(): RunCollector {
 					entry.added = file.editAdded;
 					entry.removed = file.editRemoved;
 				}
-				if (listed.length < MAX_SUMMARY_FILES) listed.push(entry);
+				if (file.path && listed.length < MAX_SUMMARY_FILES) listed.push(entry);
 			}
 			const data: RunSummaryData = {
 				v: RUN_SUMMARY_VERSION, outcome,
@@ -375,7 +370,8 @@ function parseFile(value: unknown): RunSummaryFile | undefined {
 	const f = value as Record<string, unknown>;
 	if (typeof f.path !== "string" || (f.kind !== "edit" && f.kind !== "write") || typeof f.script !== "boolean") return undefined;
 	if (!isCount(f.added) || !isCount(f.removed) || !isCount(f.lines)) return undefined;
-	const path = sanitizeInlineText(f.path.slice(0, MAX_PATH_CHARS));
+	if (f.path.length > MAX_PATH_CHARS) return undefined;
+	const path = sanitizeInlineText(f.path);
 	if (!path) return undefined;
 	return { path, kind: f.kind, added: f.added, removed: f.removed, lines: f.lines, script: f.script };
 }

@@ -96,7 +96,7 @@ At `off`, `minimal`, or without a reasoning model, the target is zero. Short
 terminals cap the height; fewer than 12 terminal rows or 24 box columns hide it.
 At 24 terminal rows all five levels fit. The strip follows the centered editor
 up to 240 columns. To hide it, set `"doomFire": false` in the extension config
-or `PI_1337_DOOM_FIRE=off` and run `/reload`.
+and run `/reload`, or start Pi with `PI_1337_DOOM_FIRE=off`.
 
 The flames start upright. When pi-persona first reports background work, the
 wind picks left or right at random. It holds that side without pauses for as

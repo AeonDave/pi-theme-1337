@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { lstatSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import {
 	BUNDLED_THEMES,
 	backgroundEnv,
@@ -19,6 +20,7 @@ import {
 	resolveSettings,
 	saveDynamicEffects,
 	stateDir,
+	useAgentDir,
 } from "../src/config.ts";
 
 const tempDirs: string[] = [];
@@ -166,6 +168,18 @@ test("chooseStartupTheme lets an explicit env pin win over the persisted choice"
 	assert.equal(chooseStartupTheme("dark"), "1337-amber");
 });
 
+test("chooseStartupTheme keeps a light/dark pair unless a palette was asked for", () => {
+	withConfigFile("{}");
+	assert.equal(chooseStartupTheme("dark", "dark", true), "dark");
+	assert.equal(chooseStartupTheme("1337-ice", "dark", true), "1337-ice", "a pair may name a bundled palette");
+	assert.equal(chooseStartupTheme("dark", "dark", false), "1337");
+	process.env.PI_1337_THEME = "ice";
+	assert.equal(chooseStartupTheme("dark", "dark", true), "1337-ice", "an explicit pin wins");
+	delete process.env.PI_1337_THEME;
+	withConfigFile(JSON.stringify({ theme: "cyber" }));
+	assert.equal(chooseStartupTheme("dark", "dark", true), "1337-cyber", "and so does the config file");
+});
+
 test("chooseStartupTheme keeps a light theme unless a palette was asked for", () => {
 	// Every bundled palette is dark: forcing one onto a light terminal makes the
 	// text unreadable, so a light theme survives unless the user named a palette.
@@ -207,6 +221,19 @@ test("stateDir honors PI_1337_STATE_DIR, else <agent-dir>/1337-theme", () => {
 	// Default namespaced under Pi's agent dir, like claude-native/ and persona/.
 	assert.match(stateDir(), /[/\\]1337-theme$/);
 	assert.match(stateDir(), /[/\\]\.pi[/\\]agent[/\\]1337-theme$/);
+});
+
+test("the state directory follows Pi's own reading of its agent directory", () => {
+	delete process.env.PI_1337_STATE_DIR;
+	const saved = process.env.PI_CODING_AGENT_DIR;
+	process.env.PI_CODING_AGENT_DIR = "~/pi-work";
+	useAgentDir(getAgentDir);
+	try {
+		assert.equal(stateDir(), join(homedir(), "pi-work", "1337-theme"));
+	} finally {
+		if (saved === undefined) delete process.env.PI_CODING_AGENT_DIR;
+		else process.env.PI_CODING_AGENT_DIR = saved;
+	}
 });
 
 test("configFileSettings is empty when the file is absent", () => {
@@ -261,6 +288,17 @@ test("config-file theme is a startup fallback rather than an env pin", () => {
 	delete process.env.PI_1337_THEME;
 	assert.equal(envPalette(), undefined);
 	assert.equal(chooseStartupTheme("dark"), "1337-cyberpunk-2077-edgerunner");
+});
+
+test("PI_1337_DISABLE=off overrides disable:true in the config file; any other value disables", () => {
+	withConfigFile(JSON.stringify({ disable: true }));
+	for (const [value, disabled] of [["off", false], [" OFF ", false], ["1", true], ["on", true], ["", true]] as const) {
+		process.env.PI_1337_DISABLE = value;
+		assert.equal(isDisabled(), disabled, JSON.stringify(value));
+	}
+	withConfigFile("{}");
+	process.env.PI_1337_DISABLE = "";
+	assert.equal(isDisabled(), false, "an empty variable says nothing");
 });
 
 test("isDisabled honors disable:true in the config file", () => {

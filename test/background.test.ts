@@ -32,6 +32,11 @@ test("resolveBackgroundHex prefers a valid override, else the theme pageBg", () 
 	assert.equal(resolveBackgroundHex("bad", "also-bad"), undefined);
 });
 
+test("a value that is neither a switch nor a color tints nothing", () => {
+	for (const typo of ["#12345", "none", "ona", "101010"]) assert.deepEqual(resolveBackground(typo, "on"), { enabled: false }, typo);
+	for (const on of ["on", "auto", "theme", "1", "true", "yes", " ON "]) assert.deepEqual(resolveBackground(on, undefined), { enabled: true }, on);
+});
+
 test("resolveBackground lets env override the theme, and reads on/off/hex", () => {
 	// Off by default: neither source opts in → terminal untouched.
 	assert.deepEqual(resolveBackground(undefined, undefined), { enabled: false });

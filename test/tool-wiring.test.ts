@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { test } from "node:test";
+import { pathToFileURL } from "node:url";
 import { createExtensionRuntime, createReadToolDefinition, ExtensionRunner, initTheme, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
 import type { Extension, ExtensionAPI, ExtensionContext, ToolRendererResolver, ToolRenderers } from "@earendil-works/pi-coding-agent";
 import { getCapabilities, setCapabilities, Text, type Component, type TUI } from "@earendil-works/pi-tui";
@@ -43,17 +44,18 @@ function harness(getActiveTools = () => [] as string[], getSettings: ExtensionAP
 	};
 	const ctx = {
 		hasUI: true, mode: "tui", ui, cwd: "D:/work", isIdle: () => true,
-		sessionManager: { getSessionName: () => undefined, getEntries: () => [] },
+		sessionManager: { getSessionName: () => undefined, getEntries: () => [], getLeafId: () => null, buildContextEntries: () => [] },
 		getContextUsage: () => undefined,
 	} as unknown as ExtensionContext;
 	pi1337(api);
 	const emit = (name: string, fields: Record<string, unknown> = {}) => handlers.get(name)?.({ type: name, ...fields }, ctx);
 	/** A real host row for a settled call, announced through the same events Pi emits. */
-	const settledCall = async (toolName: string, id: string, args: Record<string, unknown>, options: { isError?: boolean; parent?: string; deferResult?: boolean; baseline?: ToolRenderers } = {}) => {
+	const settledCall = async (toolName: string, id: string, args: Record<string, unknown>, options: { isError?: boolean; parent?: string; deferResult?: boolean; baseline?: ToolRenderers; cwd?: string } = {}) => {
 		const row = new ToolExecutionComponent(toolName, id, args, { outputPad: 1 }, resolvers[0]!(toolName, () => options.baseline),
-			{ requestRender() {} } as TUI, "D:/work");
+			{ requestRender() {} } as TUI, options.cwd ?? "D:/work");
 		const lineage = options.parent ? { parentToolCallId: options.parent } : {};
 		await emit("tool_execution_start", { toolCallId: id, toolName, args, ...lineage });
+		row.markExecutionStarted(); // what tells a live row from one rebuilt from history
 		await emit("tool_execution_end", { toolCallId: id, toolName, result: {}, isError: options.isError ?? false, ...lineage });
 		// Pi updates the row only after every extension has handled the end event.
 		const showResult = () => row.updateResult({ content: [{ type: "text", text: `${id} output` }], details: undefined, isError: options.isError ?? false });
@@ -619,4 +621,52 @@ test("a folded run names its files when the row has room, and counts them when i
 		assert.match(ten[9]!.text(80), /^● Read 10 files \(/, "ten names do not fit a row of 80: the run is counted");
 		assert.match(ten[9]!.text(200), /^● Read file-0\.ts, file-1\.ts, .*file-9\.ts \(/, "and named where they do");
 	} finally { await h.emit("session_shutdown"); }
+}));
+
+test("a row shown while the redesign was off never hides because a later call reuses its id", async () => isolated(async () => {
+	const h = harness();
+	try {
+		await h.emit("session_start");
+		await h.toggle(); // off
+		const old = await h.settledCall("read", "a", { path: "old.ts" }, { baseline: { renderCall: () => new Text("old call", 0, 0) } });
+		await h.toggle(); // on
+		const rows = [];
+		for (const id of ["a", "b", "c"]) rows.push(await h.settledCall("read", id, { path: `${id}.ts` }));
+		assert.match(old.text(), /old\.ts/);
+		assert.equal(rows[0]!.text(), "");
+		assert.match(rows[2]!.text(), /Read a\.ts, b\.ts, c\.ts/);
+	} finally { await h.emit("session_shutdown"); }
+}));
+
+test("a file row links its path to the file, only where the terminal supports links", async () => isolated(async () => {
+	const capabilities = getCapabilities();
+	const h = harness();
+	const url = (path: string) => pathToFileURL(resolve(h.ctx.cwd, path)).href;
+	const links = async (path: unknown, id: string, cwd?: string) => {
+		const row = await h.settledCall("write", id, { path, content: "x" }, { cwd });
+		const painted = row.lines(100).join("\n");
+		return { hrefs: [...painted.matchAll(/\x1b\]8;;([^\x07\x1b]+)/g)].map(match => match[1]), text: row.text(100) };
+	};
+	try {
+		await h.emit("session_start");
+		setCapabilities({ ...capabilities, hyperlinks: true });
+		for (const path of ["src/a.ts", "src/会議　メモ.md", "src/a b#1.ts"]) assert.deepEqual((await links(path, path)).hrefs, [url(path)], path);
+		assert.deepEqual((await links("~/notes.md", "home")).hrefs, [pathToFileURL(join(homedir(), "notes.md")).href]);
+		assert.deepEqual((await links("~\\notes.md", "backslash")).hrefs, [process.platform === "win32" ? pathToFileURL(join(homedir(), "notes.md")).href : url("~\\notes.md")]);
+		assert.equal((await links("~other/notes.md", "user")).hrefs[0], url("~other/notes.md"), "Pi expands only its own home");
+		// Pi reads these forms in its own way; a guessed link could open another file.
+		for (const path of ["file:///tmp/a.ts", "https://example.com/a.ts", "", 42]) assert.deepEqual((await links(path, `odd-${path}`)).hrefs, [], String(path));
+		if (process.platform === "win32") {
+			assert.deepEqual((await links("/c/work/a.ts", "shell")).hrefs, []);
+			assert.deepEqual((await links("\\logs\\a.ts", "root", "Z:/repo")).hrefs, [pathToFileURL(resolve("\\logs\\a.ts")).href], "Pi resolves it on its own drive, not the session's");
+		}
+		const linked = await links("src/b.ts", "on");
+		setCapabilities({ ...capabilities, hyperlinks: false });
+		const plain = await links("src/b.ts", "off");
+		assert.deepEqual(plain.hrefs, []);
+		assert.equal(linked.text, plain.text);
+	} finally {
+		setCapabilities(capabilities);
+		await h.emit("session_shutdown");
+	}
 }));

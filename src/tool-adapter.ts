@@ -1,6 +1,6 @@
 import type { ThemeBg, ToolRenderers } from "@earendil-works/pi-coding-agent";
 import type { Box, Component, Container, Text } from "@earendil-works/pi-tui";
-import { sanitizeArtLine, sanitizeInlineText } from "./format.ts";
+import { sanitizeArtLine, sanitizeInlineText, textOf } from "./format.ts";
 import type { GroupControl, GroupDecision } from "./tool-groups.ts";
 import { createRunSummaryView, flatInnerWidth, flatRow, readImageWarning, resultRole, statusRole, view, type FlatRow } from "./tool-view.ts";
 import { clipTextRows, isImageProtocolLine, visibleWidth } from "./width.ts";
@@ -73,10 +73,11 @@ type FlatMemo = {
 	resultChild: Component;
 	row: FlatRow;
 };
-const empty: Component = { render: () => [], invalidate() {} };
-const normal: GroupDecision = { kind: "normal" };
 const noLines: readonly string[] = [];
+const empty: Component = { render: () => noLines, invalidate() {} };
+const normal: GroupDecision = { kind: "normal" };
 function sameLines(last: readonly string[], lines: readonly string[]): boolean {
+	if (last === lines) return true;
 	if (last.length !== lines.length) return false;
 	for (let i = 0; i < lines.length; i++) if (last[i] !== lines[i]) return false;
 	return true;
@@ -187,23 +188,21 @@ function createAdapter(
 		const lines: string[] = [];
 		let lineCount = 0;
 		const expanded = context.expanded;
-		const append = (line: string) => {
+		const append = (text: string, start = 0, end?: number) => {
 			lineCount++;
-			if (expanded || lines.length < 10) lines.push(sanitizeArtLine(line));
+			if (expanded || lines.length < 10) lines.push(sanitizeArtLine(text.slice(start, end)));
 		};
 		for (const block of result.content) {
 			if (block.type === "text") {
-				const text = block.text;
+				const text = textOf(block.text);
 				let start = 0;
 				for (let end = text.indexOf("\n"); end !== -1; end = text.indexOf("\n", start)) {
-					lineCount++;
-					if (expanded || lines.length < 10) lines.push(sanitizeArtLine(text.slice(start, end)));
+					append(text, start, end);
 					start = end + 1;
 				}
-				lineCount++;
-				if (expanded || lines.length < 10) lines.push(sanitizeArtLine(text.slice(start)));
+				append(text, start);
 			} else if (block.type === "image" && !(context.showImages && dependencies.imagesSupported?.())) {
-				append(`[image: ${sanitizeInlineText(block.mimeType)}]`);
+				append(`[image: ${sanitizeInlineText(textOf(block.mimeType)) || "image/unknown"}]`);
 			}
 		}
 		if (!expanded && lineCount > lines.length) lines.push(`… (${lineCount - lines.length} more lines; ${sanitizeInlineText(dependencies.expandHint?.() ?? "expand")})`);
@@ -316,12 +315,14 @@ function createAdapter(
 			if (y >= result.count) return undefined;
 			return memo.resultChild.handleMouse?.({ ...event, x, y: y + result.skipped, width: inner, height: result.total });
 		};
+		const generation = groups?.generation;
+		/** The registry may speak for this row: its call ran here, and since the last reset. */
+		const live = (): boolean => !!groups && groups.generation === generation && row.context.executionStarted;
 		// Folding is a polished-lane presentation of the live TUI. The HTML exporter
 		// renders the call slot as partial, so an export never folds.
 		const decision = (): GroupDecision => {
 			const ctx = row.context;
-			return groups && isActive() && !ctx.expanded && !ctx.isPartial
-				? groups.decisionFor(ctx.toolCallId) : normal;
+			return live() && isActive() && !ctx.expanded && !ctx.isPartial ? groups!.decisionFor(ctx.toolCallId) : normal;
 		};
 		const getCall = (lane: Lane): Component => {
 			if (lane.call) return lane.call;
@@ -349,7 +350,7 @@ function createAdapter(
 			return lane.resultFallback;
 		};
 		const row = {
-			context, theme, lanes,
+			context, theme, lanes, live, replayed: false,
 			resetResultConsumed() { resultConsumedByCall = false; },
 			setResultImages(images: boolean) { resultImages = images; },
 			resultComponent: {
@@ -362,14 +363,13 @@ function createAdapter(
 					}
 				},
 				render(width: number): readonly string[] {
-					if (width <= 0) return [];
+					if (width <= 0 || resultConsumedByCall) return noLines;
 					const active = isActive();
 					const lane = laneFor(active);
 					// In the TUI the call slot owns both; the HTML export never folds, so
 					// this slot needs no run decision of its own.
-					if (resultConsumedByCall) return [];
 					const result = getResult(lane);
-					if (result === empty) return [];
+					if (result === empty) return noLines;
 					if (frames && active && !unframed && !resultImages) {
 						const lines = renderFlat(resultSlot, empty, result, width, true);
 						if (lines) return lines;
@@ -393,7 +393,7 @@ function createAdapter(
 					}
 				},
 				render(width: number): readonly string[] {
-					if (width <= 0) return [];
+					if (width <= 0) return noLines;
 					const active = isActive();
 					const lane = laneFor(active);
 					// Taken fresh each frame — the host re-renders every pass, so transitions are free.
@@ -403,7 +403,7 @@ function createAdapter(
 						// The whole row is folded; the result slot must not resurrect it.
 						resultConsumedByCall = true;
 						shell = undefined;
-						if (fold.kind === "hidden") return [];
+						if (fold.kind === "hidden") return noLines;
 						if (summary?.sentence !== fold.sentence || summary.detailed !== fold.detailed || summary.theme !== row.theme || summary.context !== row.context) {
 							summary = { sentence: fold.sentence, detailed: fold.detailed, theme: row.theme, context: row.context,
 								view: createRunSummaryView(fold.sentence, row.theme, row.context, dependencies.expandHint ?? (() => "expand"), fold.detailed) };
@@ -428,7 +428,7 @@ function createAdapter(
 					return lines;
 				},
 				handleMouse(event) {
-					if (groups && isActive() && event?.type === "click" && event.button === "left") {
+					if (live() && isActive() && event?.type === "click" && event.button === "left") {
 						// A hidden row has no lines to click: it is only reached through the
 						// last frame's layout, where it was the tally the user saw.
 						const onTally = decision().kind !== "normal";
@@ -436,7 +436,7 @@ function createAdapter(
 						// brings the rows back; on a member row the host is about to expand
 						// that row alone, and a row the user opened must never leave its
 						// siblings hidden behind a tally nothing renders.
-						groups.expand(row.context.toolCallId);
+						groups!.expand(row.context.toolCallId);
 						if (onTally) return { handled: true };
 					}
 					if (flatShown) return routeFlat(event);
@@ -486,12 +486,15 @@ function createAdapter(
 					preview = { ...result, details };
 				}
 			}
-			if (groups) {
-				// The host renders image payloads outside our shell: a call carrying one
-				// must never fold, or the images would orphan under an empty row.
-				if (hasImages) groups.markImages(context.toolCallId);
-				// This row now shows its final result, so it may fold or carry a tally.
-				if (!options.isPartial) groups.settle(context.toolCallId, context.isError);
+			if (row.live()) {
+				// The host paints images outside our shell; folding would orphan them.
+				if (hasImages) groups!.markImages(context.toolCallId);
+				if (!options.isPartial) groups!.settle(context.toolCallId, context.isError);
+			} else if (!context.executionStarted && !row.replayed) {
+				// A boundary compaction can rebuild only part of a run without a reset
+				// event. Said once: a later call may reuse the id.
+				row.replayed = true;
+				groups?.expand(context.toolCallId, true);
 			}
 			// ...and for the same reason a third-party row carrying one keeps the host box.
 			if (!polished) row.setResultImages(hasImages);
